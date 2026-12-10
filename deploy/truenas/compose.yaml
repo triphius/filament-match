@@ -1,0 +1,19 @@
+# TrueNAS SCALE Custom App. Apps → Discover Apps → Custom App → Install via YAML.
+# Paste this file. The site is then at http://<nas-ip>:30333
+# If port 30333 is already taken, change the number on the left of 30333:8080.
+services:
+  filament-match:
+    image: ghcr.io/triphius/filament-match:latest
+    ports:
+      - "30333:8080"
+    user: "568:568"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=16m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

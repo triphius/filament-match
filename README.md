@@ -1,6 +1,14 @@
 # Filament Match
 
+[![GitHub](https://img.shields.io/badge/github-triphius%2Ffilament--match-181717?logo=github)](https://github.com/triphius/filament-match)
+[![Image](https://github.com/triphius/filament-match/actions/workflows/image.yml/badge.svg)](https://github.com/triphius/filament-match/actions/workflows/image.yml)
+[![GHCR](https://img.shields.io/badge/ghcr.io-filament--match-2496ED?logo=docker)](https://github.com/triphius/filament-match/pkgs/container/filament-match)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/triphius/filament-match/blob/main/LICENSE)
+
 Filament Match reads the filaments in a 3D-printing project file (`.3mf`) and, for each one, lists the closest colors from other brands. Bambu Lab is the default target. The usual path is a Polymaker spool in a Bambu Studio project, matched to Bambu PLA. The other direction works too: pick a Bambu color and compare it with Polymaker.
+
+Source: https://github.com/triphius/filament-match
+Image: `ghcr.io/triphius/filament-match`
 
 You can also skip the file and pick a library color, or type a hex.
 
@@ -27,13 +35,48 @@ Open the URL Vite prints. `npm run build` typechecks and writes `dist/`. `npm ru
 
 ## Docker
 
-The image builds the site and serves it with nginx. It does not run an application server.
+The published image is `ghcr.io/triphius/filament-match`. It serves the static site with nginx on port 8080 and runs as a non-root user. You can override that user; TrueNAS uses UID 568. The root filesystem can be read-only when `/tmp` is a tmpfs, which is where nginx writes its pid and temp files.
+
+Pull a release, or `latest` from the main branch:
 
 ```bash
-docker compose up --build
+docker pull ghcr.io/triphius/filament-match:latest
+docker pull ghcr.io/triphius/filament-match:v0.1.0
 ```
 
-Open `http://localhost:8080`.
+Run it:
+
+```bash
+docker run -d --name filament-match \
+  --user 568:568 \
+  --read-only --tmpfs /tmp:mode=1777,size=16m \
+  -p 30333:8080 \
+  --restart unless-stopped \
+  ghcr.io/triphius/filament-match:latest
+```
+
+Open `http://localhost:30333`. To update, pull the tag again and recreate the container. To stay on one release, use `:v0.1.0` instead of `:latest`.
+
+The same service is in `deploy/truenas/compose.yaml`:
+
+```bash
+docker compose -f deploy/truenas/compose.yaml up -d
+docker compose -f deploy/truenas/compose.yaml pull
+docker compose -f deploy/truenas/compose.yaml up -d
+```
+
+To build from this repo instead of pulling the image, `docker compose up --build` in the repository root serves it at `http://localhost:8080`.
+
+### TrueNAS SCALE
+
+1. Open **Apps**.
+2. Open **Discover Apps**.
+3. Open **Custom App**, then choose **Install via YAML**.
+4. Paste [`deploy/truenas/compose.yaml`](deploy/truenas/compose.yaml). The host port is `30333`. If that port is already in use, change the number on the left of `30333:8080` before you install.
+5. Install the app.
+6. Open `http://<nas-ip>:30333`.
+
+The container runs as the apps user, `568:568`. To update, open the installed app and choose **Update** so TrueNAS pulls `latest` again. To pin a release, change the image tag in the YAML to `ghcr.io/triphius/filament-match:v0.1.0` and install that version.
 
 ## What the parser reads
 
