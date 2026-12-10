@@ -1,3 +1,210 @@
-# New repo
+# Filament Match
 
-This repo was created by a Cursor cloud agent.
+Filament Match reads the filaments in a 3D-printing project file (`.3mf`) and, for each one, lists the closest colors from other brands. Bambu Lab is the default target. The usual path is a Polymaker spool in a Bambu Studio project, matched to Bambu PLA. The other direction works too: pick a Bambu color and compare it with Polymaker.
+
+You can also skip the file and pick a library color, or type a hex.
+
+## Privacy
+
+Parsing happens in the browser. The 3MF is unzipped locally with JSZip. There is no backend, no upload, and no analytics. A static host only sends the HTML, CSS, and JavaScript.
+
+Hex values approximate a real spool. ΔE is a guide, not a promise that two prints will look the same. Transmission distance (TD) is separate from color and matters for HueForge.
+
+## Local development
+
+Requires Node.js 22 or newer.
+
+```bash
+npm install
+npm run dev
+```
+
+Open the URL Vite prints. `npm run build` typechecks and writes `dist/`. `npm run preview` serves that folder. `npm test` runs the parser, ΔE, matching, and dataset tests. `npm run validate` checks `data/filaments.json`.
+
+## Static hosting
+
+`dist/` is a static site. Upload it to any static host. The sample project is at `samples/sample-project.3mf`.
+
+## Docker
+
+The image builds the site and serves it with nginx. It does not run an application server.
+
+```bash
+docker compose up --build
+```
+
+Open `http://localhost:8080`.
+
+## What the parser reads
+
+Bambu Studio and OrcaSlicer store filament info in `Metadata/project_settings.config` (JSON). The parser reads `filament_colour`, `filament_type`, `filament_settings_id`, `filament_vendor`, and `filament_ids` when those arrays exist. Missing entries are left blank. A slot with no usable hex is reported in the page instead of being invented.
+
+Which slots were actually printed comes from `Metadata/slice_info.config` when a filament has used length or weight. If the project was not sliced, extruder assignments in `Metadata/model_settings.config` are used instead. Used and unused filaments are listed separately. If neither file says, every defined color is shown together.
+
+PrusaSlicer projects are read from `Metadata/Slic3r_PE.config` or `Metadata/Prusa_Slicer.config` (`filament_colour` and the related ini keys). Those files do not say which colors were used on the plate.
+
+A 3MF that only contains a mesh, such as a generic or OpenSCAD export, gets a plain message that there is no filament data.
+
+## How matching works
+
+Each hex is converted from sRGB to CIE L\*a\*b\* (D65, 2° observer) and compared with CIEDE2000. For each source filament the page shows the top matches per selected brand (default 3).
+
+| ΔE | Label |
+| --- | --- |
+| under 2 | Near-identical |
+| 2 up to 5 | Close |
+| 5 up to 10 | Noticeable |
+| above 10 | Rough |
+
+Exactly 2 is Close, exactly 5 and exactly 10 are Noticeable.
+
+The material filter defaults to the same polymer (PLA stays with PLA). The finish filter defaults to the same finish, so matte is compared with matte. "Any finish, prefer the same" still shows other finishes, but a different finish is sorted a bit further down. The number you see is the real ΔE.
+
+The same published hex under another product line is grouped into one row, with the other names listed underneath, so a refill and a spool of the same color do not take two of the three slots.
+
+TD is shown when the dataset has it. A gap of at least 0.3 mm and at least 30% is called out, because a close color with a different TD can still fail a HueForge print.
+
+## Data
+
+`data/filaments.json` is the dataset the app loads. It is kept separate from the UI so color updates can be pull requests.
+
+`schema_version` is `1`. Each filament has:
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `id` | yes | Stable slug, unique in the file |
+| `brand` | yes | `Bambu Lab` or `Polymaker` today |
+| `line` | yes | Product line, such as `PLA Matte` or `PolyTerra PLA` |
+| `material` | yes | Polymer family. One of `PLA`, `PETG`, `PET`, `ABS`, `ASA`, `TPU`, `PC`, `PC-ABS`, `PC-PBT`, `PA`, `PPS`, `CoPE`, `PVB`, `Other` |
+| `finish` | yes | Surface. One of `basic`, `standard`, `matte`, `silk`, `metallic`, `satin`, `translucent`, `neon`, `galaxy`, `glow`, `marble`, `starlight`, `celestial`, `special` |
+| `name` | yes | Color name as published |
+| `hex` | yes | `#RRGGBB`, uppercase |
+| `td` | no | Transmission distance in millimeters, or `null` |
+| `sku` | no | One published SKU, or `null` |
+| `source_url` | yes | Page the value was taken from |
+| `last_verified` | yes | `YYYY-MM-DD` |
+| `uncertain` | yes | `true` when the published cell had to be repaired |
+| `notes` | no | Why a value is uncertain, or other context. Required when `uncertain` is true |
+
+`basic` is a standard PLA surface (Bambu PLA Basic, PolyLite PLA, and similar). `standard` is an unspecified surface on other materials. `Other` is used for support, dissolve, and castable lines, and for a product name that does not name a polymer.
+
+Do not invent a hex. If a store lists a colorway and the official table has no hex, leave it out.
+
+### Where the seed came from
+
+Bambu Lab values were transcribed on 2026-12-10 from the Hex Code PDFs linked on the US store pages:
+
+- [PLA Basic](https://us.store.bambulab.com/products/pla-basic-filament) — 30 colors in the PDF
+- [PLA Matte](https://us.store.bambulab.com/products/pla-matte) — 25 colors. Charcoal is published as `#000000`
+- [PLA Silk+](https://us.store.bambulab.com/products/pla-silk-upgrade) — 13 colors. The older PLA Silk line is not a separate table on that page
+- [PLA Metal](https://us.store.bambulab.com/products/pla-metal) — 5 colors
+
+The store can list more colorways than the PDF. Only colors with a published hex are included. Bambu does not publish TD for these lines. The curated rows live in `data/sources/bambu-lab.json`.
+
+Polymaker values come from the [Hex Codes and Transmission Distances](https://wiki.polymaker.com/polymaker-products/more-about-our-products/hex-codes-and-transmission-distances) workbook (`Hex and TD Info.xlsx`). Rows with one hex are kept. Gradients and dual-color cells with several hexes are omitted, because one swatch cannot represent them. PolyTerra and Panchroma rows are both kept when the sheet lists both. `scripts/build-dataset.py` downloads the workbook and rebuilds `data/filaments.json`. One Panchroma PLA cell was stored as `#’777E71`; it is normalized to `#777E71` and marked `uncertain`.
+
+Checked anchors: Polymaker Matte Army Red is `#BF312E` with TD `0.3` (PolyTerra PLA and Panchroma Matte PLA). Bambu PLA Matte Dark Red is `#BB3D43`.
+
+### Contributing a color
+
+1. Add the object to `data/filaments.json`, or add a Bambu color to `data/sources/bambu-lab.json` and run `python3 scripts/build-dataset.py`.
+2. Use a hex you can point at. Set `source_url` and `last_verified`. Set `uncertain` and `notes` if the source is ambiguous.
+3. Run `npm run validate` and `npm test`.
+
+Re-running `scripts/build-dataset.py` replaces Polymaker rows from the workbook and Bambu rows from the seed. Put a one-off Polymaker correction in that script if it should survive a refresh. `npm run dataset` is the same command and needs network access to Polymaker's workbook.
+
+## Tests
+
+- `tests/color.test.ts` checks CIEDE2000 against the Sharma, Wu, and Dalal (2005) reference pairs, and checks sRGB to Lab for white, black, and red.
+- `tests/parse3mf.test.ts` reads `public/samples/sample-project.3mf`, a small Bambu-style project built by `scripts/build-fixture.py`, plus missing fields, an unsliced project, a Prusa ini, and a file with no filament data.
+- `tests/match.test.ts` checks that PolyTerra Matte Army Red ranks Bambu PLA Matte Dark Red first among same-finish PLA matches.
+- `tests/validate.test.ts` runs the dataset validator.
+
+## Seed inventory
+
+814 colors: 73 Bambu Lab, 741 Polymaker.
+
+| Brand | Line | Colors |
+| --- | --- | ---: |
+| Bambu Lab | PLA Basic | 30 |
+| Bambu Lab | PLA Matte | 25 |
+| Bambu Lab | PLA Metal | 5 |
+| Bambu Lab | PLA Silk+ | 13 |
+| Polymaker | Draft PLA | 1 |
+| Polymaker | Fiberon ASA-CF08 | 6 |
+| Polymaker | Fiberon PA12-CF10 | 2 |
+| Polymaker | Fiberon PA6-CF20 | 1 |
+| Polymaker | Fiberon PA6-GF25 | 1 |
+| Polymaker | Fiberon PA612-CF15 | 1 |
+| Polymaker | Fiberon PA612-ESD | 1 |
+| Polymaker | Fiberon PET-CF17 | 2 |
+| Polymaker | Fiberon PET-GF15 | 6 |
+| Polymaker | Fiberon PETG-ESD | 1 |
+| Polymaker | Fiberon PETG-rCF08 | 2 |
+| Polymaker | Fiberon PPS-CF10 | 1 |
+| Polymaker | Fiberon PPS-GF20 | 1 |
+| Polymaker | Hedgehog Makes - Galaxy | 1 |
+| Polymaker | Matte PLA for Production | 2 |
+| Polymaker | Panchroma Celestial PLA | 7 |
+| Polymaker | Panchroma CoPE | 27 |
+| Polymaker | Panchroma Galaxy PLA | 5 |
+| Polymaker | Panchroma Glow PLA | 2 |
+| Polymaker | Panchroma Luminous PLA | 5 |
+| Polymaker | Panchroma Marble PLA | 5 |
+| Polymaker | Panchroma Matte PLA | 38 |
+| Polymaker | Panchroma Metallic PLA | 5 |
+| Polymaker | Panchroma Neon PLA | 6 |
+| Polymaker | Panchroma PLA | 82 |
+| Polymaker | Panchroma PLA Refill | 38 |
+| Polymaker | Panchroma Satin PLA | 10 |
+| Polymaker | Panchroma Silk PLA | 24 |
+| Polymaker | Panchroma Starlight PLA | 11 |
+| Polymaker | Panchroma Translucent PLA | 5 |
+| Polymaker | Panchroma UV Shift PLA | 1 |
+| Polymaker | PolyCast | 1 |
+| Polymaker | PolyDissolve S1 | 1 |
+| Polymaker | PolyDissolve S2 | 1 |
+| Polymaker | PolyFlex TPU90 | 6 |
+| Polymaker | PolyFlex TPU95 | 9 |
+| Polymaker | PolyFlex TPU95-HF | 3 |
+| Polymaker | PolyLite ABS | 30 |
+| Polymaker | PolyLite ASA | 9 |
+| Polymaker | PolyLite CosPLA | 2 |
+| Polymaker | PolyLite Glow PLA | 1 |
+| Polymaker | PolyLite LW-PLA | 8 |
+| Polymaker | PolyLite Luminous PLA | 5 |
+| Polymaker | PolyLite PC | 4 |
+| Polymaker | PolyLite PETG | 33 |
+| Polymaker | PolyLite PLA | 41 |
+| Polymaker | PolyLite PLA Galaxy | 4 |
+| Polymaker | PolyLite PLA Pro | 34 |
+| Polymaker | PolyLite PLA Pro - 3D Print General | 1 |
+| Polymaker | PolyLite PLA Pro - LM Show | 1 |
+| Polymaker | PolyLite PLA Silk | 24 |
+| Polymaker | PolyLite PLA Starlight | 8 |
+| Polymaker | PolyLite PLA-CF | 1 |
+| Polymaker | PolyMax PC | 9 |
+| Polymaker | PolyMax PC-FR | 4 |
+| Polymaker | PolyMax PETG | 2 |
+| Polymaker | PolyMax PETG-ESD | 1 |
+| Polymaker | PolyMax PLA | 14 |
+| Polymaker | PolyMide CoPA | 3 |
+| Polymaker | PolyMide PA12-CF | 1 |
+| Polymaker | PolyMide PA6-CF | 1 |
+| Polymaker | PolyMide PA6-GF | 1 |
+| Polymaker | PolyMide PA612-CF | 1 |
+| Polymaker | PolySmooth | 14 |
+| Polymaker | PolySonic PLA | 10 |
+| Polymaker | PolySupport | 1 |
+| Polymaker | PolySupport for PA12 | 1 |
+| Polymaker | PolyTerra PLA | 38 |
+| Polymaker | PolyTerra PLA Marble | 5 |
+| Polymaker | PolyTerra PLA+ | 10 |
+| Polymaker | Polymaker ASA | 26 |
+| Polymaker | Polymaker HT-PLA | 10 |
+| Polymaker | Polymaker HT-PLA-GF | 9 |
+| Polymaker | Polymaker PC-ABS | 4 |
+| Polymaker | Polymaker PC-PBT | 5 |
+| Polymaker | Polymaker PETG | 20 |
+| Polymaker | Polymaker PLA Pro | 23 |
+| Polymaker | Wood PLA | 1 |
