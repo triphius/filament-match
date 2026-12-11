@@ -42,6 +42,15 @@ export type SourceColor = {
   plates: number[];
   isSupport: boolean;
   inLibrary: boolean;
+  /** True when the color name is the catalog color, not a guess. */
+  identified: boolean;
+  /** Set when the hex was not identified. Never used as the color's name. */
+  closestNote: string | null;
+};
+
+export type ParsedPlate = {
+  index: number;
+  name: string;
 };
 
 export type ParsedFilament = {
@@ -51,6 +60,10 @@ export type ParsedFilament = {
   vendor: string | null;
   settingsId: string | null;
   filamentId: string | null;
+  /** A color name written in the file, when one exists. */
+  fileName: string | null;
+  /** A per-slot id or SKU from the file, such as filament_ids. */
+  idHint: string | null;
   isSupport: boolean;
   used: boolean | null;
   usedGrams: number | null;
@@ -61,6 +74,7 @@ export type ParseSuccess = {
   ok: true;
   format: "bambu" | "prusa";
   filaments: ParsedFilament[];
+  plates: ParsedPlate[];
   usageKnown: boolean;
   warnings: string[];
 };

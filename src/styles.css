@@ -124,7 +124,7 @@ a { color: var(--accent); }
   border-color: var(--ink);
 }
 
-.panel, .filters, .source-card {
+.panel, .filters {
   background: var(--bg-elev);
   border: 1px solid var(--line);
   border-radius: 20px;
@@ -229,62 +229,59 @@ input, select {
 .checks label { display: flex; gap: 6px; align-items: center; min-height: 42px; }
 .filter-hint { flex-basis: 100%; }
 
-.results { margin-top: 8px; }
-.warnings { margin: 0 0 12px; padding-left: 18px; color: var(--warn); }
+.results { margin-top: 28px; }
+.warnings { margin: 0 0 8px; padding-left: 18px; color: var(--warn); }
+.plate-group { margin-top: 36px; }
+.plate-group h2 { margin: 0 0 4px; }
 
-.source-card { margin: 0 0 14px; padding: 16px; }
-.source-head { display: flex; gap: 14px; align-items: flex-start; }
-.source-title { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.meta { margin-top: 4px; }
+.result-card { margin: 0; padding: 28px 0 8px; }
+.source-head { display: flex; gap: 18px; align-items: center; }
+.source-copy, .match-copy { min-width: 0; }
+.result-card h3 { font-size: clamp(1.45rem, 2.6vw, 1.9rem); line-height: 1.15; }
+.kicker {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.meta, .match-stat, .closest { margin-top: 6px; color: var(--muted); }
+.closest { max-width: 40rem; }
 .hex { font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 
 .swatch {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   border-radius: 12px;
   flex: none;
-  border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, white 28%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
 }
-.swatch-lg { width: 64px; height: 64px; border-radius: 16px; }
+.swatch-lg { width: 72px; height: 72px; border-radius: 18px; }
 
-.tag {
-  border-radius: 999px;
-  padding: 3px 8px;
-  background: var(--bg);
-  color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 600;
-}
-.tag-used { background: var(--near-bg); color: var(--near); }
+.match-gap { margin-top: 16px; }
+.match-row { display: flex; gap: 14px; align-items: center; }
+.match-primary { margin-top: 22px; }
+.match-title { font-size: 1.05rem; font-weight: 600; }
+.match-stat { font-variant-numeric: tabular-nums; }
 
-.brand-block { margin-top: 16px; }
-.brand-block ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-
-.match {
-  display: grid;
-  grid-template-columns: 44px minmax(140px, 1.4fr) auto auto auto;
-  gap: 6px 12px;
+.more-matches { margin-top: 8px; }
+.more-matches summary {
+  display: inline-flex;
   align-items: center;
-  padding: 8px;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--bg) 70%, var(--bg-elev));
-}
-.match-notes { grid-column: 1 / -1; display: grid; gap: 2px; }
-.match-notes a { font-size: 0.82rem; }
-.delta { font-variant-numeric: tabular-nums; font-weight: 600; }
-.pill {
-  justify-self: start;
-  border-radius: 999px;
-  padding: 3px 8px;
-  font-size: 0.78rem;
+  min-height: 44px;
+  cursor: pointer;
+  color: var(--muted);
   font-weight: 600;
 }
-.pill-near { background: var(--near-bg); color: var(--near); }
-.pill-close { background: var(--close-bg); color: var(--close); }
-.pill-notice { background: var(--notice-bg); color: var(--notice); }
-.pill-rough { background: var(--rough-bg); color: var(--rough); }
-.td-warn { color: var(--warn); font-weight: 600; }
+.more-matches ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 18px;
+}
+.td-warn { margin-top: 10px; color: var(--warn); max-width: 40rem; }
 
 .site-footer {
   display: grid;
@@ -297,11 +294,8 @@ input, select {
 @media (max-width: 720px) {
   #root { width: min(1040px, calc(100% - 20px)); padding-top: 18px; }
   .site-header { align-items: center; }
-  .match {
-    grid-template-columns: 44px minmax(0, 1fr) auto;
-  }
-  .delta { grid-column: 2; }
-  .pill { grid-column: 3; grid-row: 2; }
+  .source-head, .match-row { align-items: flex-start; }
+  .swatch-lg { width: 56px; height: 56px; }
   .manual-grid input, .manual-grid select, .filters select { width: 100%; }
   .manual-grid label, .filters label { flex: 1 1 140px; }
 }

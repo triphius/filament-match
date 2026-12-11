@@ -3,6 +3,7 @@ import { normalizeHex } from "./lib/color";
 import {
   brands,
   dataset,
+  filamentLabel,
   filaments,
   finishes,
   materials,
@@ -13,7 +14,7 @@ import {
 import { formatDelta, formatGrams, formatTd, tdNote } from "./lib/format";
 import { rankMatches } from "./lib/match";
 import { parse3mf } from "./lib/parse3mf";
-import type { Filament, MatchFilters, SourceColor } from "./lib/types";
+import type { Filament, MatchFilters, ParsedPlate, RankedMatch, SourceColor } from "./lib/types";
 
 type Theme = "light" | "dark";
 type Mode = "file" | "manual";
@@ -25,6 +26,7 @@ type FileState =
       filename: string;
       usageKnown: boolean;
       warnings: string[];
+      plates: ParsedPlate[];
       sources: SourceColor[];
     };
 
@@ -74,6 +76,7 @@ export function App() {
       filename,
       usageKnown: result.usageKnown,
       warnings: result.warnings,
+      plates: result.plates,
       sources: parsedSources,
     });
     setFilters((current) => ({ ...current, brands: targetsFor(parsedSources) }));
@@ -220,7 +223,7 @@ function FilePanel({
         <button type="button" className="secondary" onClick={() => void onSample()}>
           Load sample project
         </button>
-        <p>A made-up project with PolyTerra Matte Army Red and PolyLite PLA Green used on the plate.</p>
+        <p>A made-up Polymaker project with two named plates.</p>
       </div>
       {state.status === "error" && (
         <p className="error" role="alert">
@@ -494,6 +497,7 @@ function FileResults({ state, filters }: { state: Extract<FileState, { status: "
   const used = state.sources.filter((source) => source.used === true);
   const unused = state.sources.filter((source) => source.used === false);
   const unknown = state.sources.filter((source) => source.used == null);
+  const groupByPlate = state.usageKnown && state.plates.length > 1;
 
   return (
     <section className="results">
@@ -509,21 +513,41 @@ function FileResults({ state, filters }: { state: Extract<FileState, { status: "
           This file doesn't say which filaments were used on a plate, so every color in the project is listed together.
         </p>
       )}
-      {state.usageKnown && (
+      {groupByPlate &&
+        state.plates.map((plate) => {
+          const onPlate = state.sources.filter(
+            (source) => source.used !== false && source.plates.includes(plate.index),
+          );
+          return (
+            <section key={plate.index} className="plate-group">
+              <h2>{plate.name}</h2>
+              {onPlate.length === 0 ? (
+                <p className="hint">No filament used on this plate.</p>
+              ) : (
+                onPlate.map((source) => (
+                  <SourceCard key={`${plate.index}-${source.key}`} source={source} filters={filters} />
+                ))
+              )}
+            </section>
+          );
+        })}
+      {state.usageKnown && !groupByPlate && (
         <>
-          <h2>Used on a plate</h2>
           {used.length === 0 ? (
             <p className="hint">No filament in this file is marked as used.</p>
           ) : (
             used.map((source) => <SourceCard key={source.key} source={source} filters={filters} />)
           )}
-          <h2>Defined, not used</h2>
-          {unused.length === 0 ? (
-            <p className="hint">Every filament with a color is used on a plate.</p>
-          ) : (
-            unused.map((source) => <SourceCard key={source.key} source={source} filters={filters} />)
-          )}
         </>
+      )}
+      {state.usageKnown && unused.length > 0 && (
+        <section className="plate-group">
+          <h2>Unused in project</h2>
+          <p className="hint">In the file, not used on a plate.</p>
+          {unused.map((source) => (
+            <SourceCard key={source.key} source={source} filters={filters} />
+          ))}
+        </section>
       )}
       {unknown.length > 0 && unknown.map((source) => <SourceCard key={source.key} source={source} filters={filters} />)}
     </section>
@@ -531,52 +555,29 @@ function FileResults({ state, filters }: { state: Extract<FileState, { status: "
 }
 
 function SourceCard({ source, filters }: { source: SourceColor; filters: MatchFilters }) {
-  const grouped = useMemo(() => {
-    const matches = rankMatches(source, filaments, filters);
-    const byBrand = new Map<string, typeof matches>();
-    for (const match of matches) {
-      const list = byBrand.get(match.filament.brand) ?? [];
-      list.push(match);
-      byBrand.set(match.filament.brand, list);
-    }
-    return [...byBrand.entries()];
-  }, [source, filters]);
-
-  const usage =
-    source.used == null
-      ? null
-      : source.used
-        ? `Used${source.plates.length ? ` on plate ${source.plates.join(", ")}` : ""}${
-            source.usedGrams != null ? ` · ${formatGrams(source.usedGrams)} g` : ""
-          }`
-        : "Not used";
+  const matches = useMemo(() => rankMatches(source, filaments, filters), [source, filters]);
+  const primary = matches[0] ?? null;
+  const more = matches.slice(1);
+  const facts = [
+    source.slot != null ? `Slot ${source.slot}` : null,
+    source.hex,
+    source.material,
+    source.finish,
+    source.isSupport ? "Support" : null,
+    source.used && source.usedGrams != null && source.usedGrams > 0
+      ? `${formatGrams(source.usedGrams)} g`
+      : null,
+  ].filter((item): item is string => Boolean(item));
 
   return (
-    <article className="source-card">
+    <article className="result-card">
       <header className="source-head">
         <span className="swatch swatch-lg" style={{ background: source.hex }} />
-        <div>
-          <div className="source-title">
-            <h3>{source.title}</h3>
-            {source.slot != null && <span className="tag">Slot {source.slot}</span>}
-            {usage && <span className={source.used ? "tag tag-used" : "tag"}>{usage}</span>}
-            {source.isSupport && <span className="tag">Support</span>}
-          </div>
-          <p className="meta">
-            {[source.brand, source.line, source.material, source.finish].filter(Boolean).join(" · ")}
-            {" · "}
-            <span className="hex">{source.hex}</span>
-            {source.td != null ? ` · TD ${formatTd(source.td)}` : ""}
-          </p>
-          {source.profile && source.inLibrary && (
-            <p className="hint">{source.profile}</p>
-          )}
-          {!source.inLibrary && (
-            <p className="hint">
-              No library color uses this exact hex. Matches below use the hex
-              {source.profile ? ` from “${source.profile}”` : ""}.
-            </p>
-          )}
+        <div className="source-copy">
+          {source.identified && <p className="kicker">Identified color</p>}
+          <h3>{source.title}</h3>
+          <p className="meta">{facts.join(" · ")}</p>
+          {source.closestNote && <p className="closest">{source.closestNote}</p>}
           {source.material == null && filters.material === "same" && (
             <p className="hint">Material isn't set, so matches aren't limited to one material.</p>
           )}
@@ -586,49 +587,64 @@ function SourceCard({ source, filters }: { source: SourceColor; filters: MatchFi
         </div>
       </header>
 
-      {filters.brands.length === 0 && <p className="hint">Select a target brand to see matches.</p>}
-      {filters.brands.length > 0 && grouped.length === 0 && (
-        <p className="hint">No filaments in the selected brands match these filters.</p>
+      {filters.brands.length === 0 && <p className="hint match-gap">Select a target brand to see matches.</p>}
+      {filters.brands.length > 0 && !primary && (
+        <p className="hint match-gap">No filaments in the selected brands match these filters.</p>
       )}
-      {grouped.map(([brand, matches]) => (
-        <div key={brand} className="brand-block">
-          <h4>{brand}</h4>
-          <ol>
-            {matches.map((match) => {
-              const note = tdNote(source.td, match.filament.td, match.tdMismatch);
-              return (
-                <li key={match.filament.id} className="match">
-                  <span className="swatch" style={{ background: match.filament.hex }} />
-                  <div className="match-name">
-                    <strong>{match.filament.name}</strong>
-                    <small>
-                      {match.filament.line} · {match.filament.finish}
-                      {match.filament.material !== source.material ? ` · ${match.filament.material}` : ""}
-                      {match.filament.uncertain ? " · hex uncertain" : ""}
-                    </small>
-                  </div>
-                  <span className="hex">{match.filament.hex}</span>
-                  <span className="delta">ΔE {formatDelta(match.deltaE)}</span>
-                  <span className={`pill pill-${match.closeness.id}`}>{match.closeness.label}</span>
-                  <div className="match-notes">
-                    {note && <p className={match.tdMismatch ? "td-warn" : "hint"}>{note}</p>}
-                    {match.alternates.length > 0 && (
-                      <p className="hint">
-                        Same hex also listed as{" "}
-                        {match.alternates.map((item) => `${item.line} ${item.name}`).join("; ")}.
-                      </p>
-                    )}
-                    {match.filament.uncertain && match.filament.notes && <p className="hint">{match.filament.notes}</p>}
-                    <a href={match.filament.source_url} target="_blank" rel="noreferrer">
-                      Published source
-                    </a>
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
-        </div>
-      ))}
+      {primary && (
+        <>
+          <MatchRow match={primary} source={source} prominent />
+          {primary.tdMismatch && (
+            <p className="td-warn">{tdNote(source.td, primary.filament.td, true)}</p>
+          )}
+          {more.length > 0 && (
+            <details className="more-matches">
+              <summary>More matches</summary>
+              <ul>
+                {more.map((match) => (
+                  <li key={match.filament.id}>
+                    <MatchRow match={match} source={source} />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
+      )}
     </article>
   );
 }
+
+function MatchRow({
+  match,
+  source,
+  prominent = false,
+}: {
+  match: RankedMatch;
+  source: SourceColor;
+  prominent?: boolean;
+}) {
+  const note = tdNote(source.td, match.filament.td, match.tdMismatch);
+  return (
+    <div className={prominent ? "match-row match-primary" : "match-row"}>
+      <span className="swatch" style={{ background: match.filament.hex }} />
+      <div className="match-copy">
+        <p className="match-title">{filamentLabel(match.filament)}</p>
+        <p className="match-stat">
+          ΔE {formatDelta(match.deltaE)} · {match.closeness.label.toLowerCase()}
+          {match.filament.uncertain ? " · hex uncertain" : ""}
+        </p>
+        {!prominent && note && <p className={match.tdMismatch ? "td-warn" : "hint"}>{note}</p>}
+        {!prominent && match.alternates.length > 0 && (
+          <p className="hint">
+            Same hex also listed as {match.alternates.map((item) => `${item.line} ${item.name}`).join("; ")}.
+          </p>
+        )}
+        {!prominent && match.filament.uncertain && match.filament.notes && (
+          <p className="hint">{match.filament.notes}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+

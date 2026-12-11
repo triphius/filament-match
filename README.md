@@ -41,7 +41,7 @@ Pull a release, or `latest` from the main branch:
 
 ```bash
 docker pull ghcr.io/triphius/filament-match:latest
-docker pull ghcr.io/triphius/filament-match:v0.1.0
+docker pull ghcr.io/triphius/filament-match:v0.2.0
 ```
 
 Run it:
@@ -55,7 +55,7 @@ docker run -d --name filament-match \
   ghcr.io/triphius/filament-match:latest
 ```
 
-Open `http://localhost:30333`. To update, pull the tag again and recreate the container. To stay on one release, use `:v0.1.0` instead of `:latest`.
+Open `http://localhost:30333`. To update, pull the tag again and recreate the container. To stay on one release, use `:v0.2.0` instead of `:latest`.
 
 The same service is in `deploy/truenas/compose.yaml`:
 
@@ -76,13 +76,15 @@ To build from this repo instead of pulling the image, `docker compose up --build
 5. Install the app.
 6. Open `http://<nas-ip>:30333`.
 
-The container runs as the apps user, `568:568`. To update, open the installed app and choose **Update** so TrueNAS pulls `latest` again. To pin a release, change the image tag in the YAML to `ghcr.io/triphius/filament-match:v0.1.0` and install that version.
+The container runs as the apps user, `568:568`. To update, open the installed app and choose **Update** so TrueNAS pulls `latest` again. To pin a release, change the image tag in the YAML to `ghcr.io/triphius/filament-match:v0.2.0` and install that version.
 
 ## What the parser reads
 
-Bambu Studio and OrcaSlicer store filament info in `Metadata/project_settings.config` (JSON). The parser reads `filament_colour`, `filament_type`, `filament_settings_id`, `filament_vendor`, and `filament_ids` when those arrays exist. Missing entries are left blank. A slot with no usable hex is reported in the page instead of being invented.
+Bambu Studio and OrcaSlicer store filament info in `Metadata/project_settings.config` (JSON). The parser reads `filament_colour`, `filament_type`, `filament_settings_id`, `filament_vendor`, and `filament_ids` when those arrays exist, plus a per-slot name when the file has one (`filament_name`, `default_filament_colour`, a slice-info filament name, or a `filament_ids` value that is already a color name or a known SKU). Missing entries are left blank. A slot with no usable hex is reported in the page instead of being invented.
 
-Which slots were actually printed comes from `Metadata/slice_info.config` when a filament has used length or weight. If the project was not sliced, extruder assignments in `Metadata/model_settings.config` are used instead. Used and unused filaments are listed separately. If neither file says, every defined color is shown together.
+A color name is the brand, line, and color together, such as Polymaker PolyTerra PLA Matte Army Red. If the file does not name the color, the hex is matched to `data/filaments.json` within the vendor and line when those are known. An exact hex, or one under ΔE 1, is labeled as the identified color. Anything farther away stays as the hex, with a separate "closest known" note that does not claim the color.
+
+Which slots were actually printed comes from `Metadata/slice_info.config` when a filament has used length or weight. If the project was not sliced, each plate's objects and their extruder assignments in `Metadata/model_settings.config` are used instead. Plate titles come from `plater_name` or `plate_name` on the `<plate>` entries. Missing names become Plate 1, Plate 2, and so on. Two or more plates are grouped under those titles. A single plate is not grouped. Filaments that no plate uses are listed under Unused in project. If neither file says which filaments were used, every defined color is shown together.
 
 PrusaSlicer projects are read from `Metadata/Slic3r_PE.config` or `Metadata/Prusa_Slicer.config` (`filament_colour` and the related ini keys). Those files do not say which colors were used on the plate.
 

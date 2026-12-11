@@ -2,8 +2,9 @@
 """Write the sample Bambu-style 3MF used by the app and the parser tests.
 
 The archive is built here, not taken from a real model, so it can live in the
-repo. Colors are published library values: PolyTerra Matte Army Red, PolyLite
-PLA Green, Bambu PLA Basic Jade White, and PolyLite PETG Blue.
+repo. Colors are published library values: PolyTerra Matte Army Red and
+PolyLite PLA Green on the desk tray, PolyTerra Matte Lavender Purple on the
+cable clip, and unused PolyLite PETG Blue.
 """
 
 from __future__ import annotations
@@ -16,16 +17,16 @@ ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "public" / "samples" / "sample-project.3mf"
 
 PROJECT_SETTINGS = {
-    "filament_colour": ["#BF312E", "#30A45F", "#FFFFFF", "#004B87"],
+    "filament_colour": ["#BF312E", "#30A45F", "#9572BF", "#004B87"],
     "filament_type": ["PLA", "PLA", "PLA", "PETG"],
-    "filament_vendor": ["Polymaker", "Polymaker", "Bambu Lab", "Polymaker"],
+    "filament_vendor": ["Polymaker", "Polymaker", "Polymaker", "Polymaker"],
     "filament_settings_id": [
         "PolyTerra PLA @BBL X1C 0.4 nozzle",
         "PolyLite PLA @BBL X1C 0.4 nozzle",
-        "Bambu PLA Basic @BBL X1C 0.4 nozzle",
+        "PolyTerra PLA @BBL X1C 0.4 nozzle",
         "PolyLite PETG @BBL X1C 0.4 nozzle",
     ],
-    "filament_ids": ["PM70955", "PA02006", "GFA00", ""],
+    "filament_ids": ["PM70955", "PA02006", "PM70852", ""],
     "filament_is_support": ["0", "0", "0", "0"],
 }
 
@@ -41,8 +42,13 @@ SLICE_INFO = """<?xml version="1.0" encoding="UTF-8"?>
     <metadata key="weight" value="9.45"/>
     <filament id="1" tray_info_idx="PM70955" type="PLA" color="#BF312E" used_m="2.10" used_g="6.30" used_for_object="true" used_for_support="false"/>
     <filament id="2" tray_info_idx="PA02006" type="PLA" color="#30A45F" used_m="1.05" used_g="3.15" used_for_object="true" used_for_support="false"/>
-    <filament id="3" tray_info_idx="GFA00" type="PLA" color="#FFFFFF" used_m="0" used_g="0" used_for_object="false" used_for_support="false"/>
     <filament id="4" tray_info_idx="" type="PETG" color="#004B87" used_m="0" used_g="0" used_for_object="false" used_for_support="false"/>
+  </plate>
+  <plate>
+    <metadata key="index" value="2"/>
+    <metadata key="prediction" value="420"/>
+    <metadata key="weight" value="1.20"/>
+    <filament id="3" tray_info_idx="PM70852" type="PLA" color="#9572BF" used_m="0.40" used_g="1.20" used_for_object="true" used_for_support="false"/>
   </plate>
 </config>
 """
@@ -61,15 +67,27 @@ MODEL_SETTINGS = """<?xml version="1.0" encoding="UTF-8"?>
     <metadata key="name" value="green_box"/>
     <metadata key="extruder" value="2"/>
   </object>
+  <object id="5">
+    <metadata key="name" value="lavender_clip"/>
+    <metadata key="extruder" value="3"/>
+  </object>
   <plate>
     <metadata key="plater_id" value="1"/>
-    <metadata key="plater_name" value=""/>
+    <metadata key="plater_name" value="Desk tray"/>
     <model_instance>
       <metadata key="object_id" value="2"/>
       <metadata key="instance_id" value="0"/>
     </model_instance>
     <model_instance>
       <metadata key="object_id" value="4"/>
+      <metadata key="instance_id" value="0"/>
+    </model_instance>
+  </plate>
+  <plate>
+    <metadata key="plater_id" value="2"/>
+    <metadata key="plater_name" value="Cable clip"/>
+    <model_instance>
+      <metadata key="object_id" value="5"/>
       <metadata key="instance_id" value="0"/>
     </model_instance>
   </plate>

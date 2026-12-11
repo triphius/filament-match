@@ -39,7 +39,19 @@ export function rankMatches(source: SourceColor, catalog: Filament[], filters: M
     .map((group) => pickPrimary(group, source))
     .sort((a, b) => a.score - b.score || a.deltaE - b.deltaE || a.filament.name.localeCompare(b.filament.name));
 
-  return ranked.slice(0, filters.topN).map((item) => ({
+  const perBrand = new Map<string, typeof ranked>();
+  for (const item of ranked) {
+    const list = perBrand.get(item.filament.brand) ?? [];
+    if (list.length >= filters.topN) continue;
+    list.push(item);
+    perBrand.set(item.filament.brand, list);
+  }
+  const brandOrder = [
+    ...filters.brands.filter((brand) => brand === "Bambu Lab"),
+    ...filters.brands.filter((brand) => brand !== "Bambu Lab"),
+  ];
+
+  return brandOrder.flatMap((brand) => perBrand.get(brand) ?? []).map((item) => ({
     filament: item.filament,
     deltaE: item.deltaE,
     closeness: closeness(item.deltaE),
