@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
-    "test": "vitest run",
+    "test": "vitest run && python3 tests/test_fetchpolicy.py && node --test tests/server.test.mjs",
     "validate": "node scripts/validate-filaments.mjs",
     "dataset": "python3 scripts/build-dataset.py",
     "fixture": "python3 scripts/build-fixture.py"

@@ -41,7 +41,7 @@ Pull a release, or `latest` from the main branch:
 
 ```bash
 docker pull ghcr.io/triphius/filament-match:latest
-docker pull ghcr.io/triphius/filament-match:v0.5.0
+docker pull ghcr.io/triphius/filament-match:v0.5.1
 ```
 
 Run it:
@@ -56,7 +56,7 @@ docker run -d --name filament-match \
   ghcr.io/triphius/filament-match:latest
 ```
 
-Open `http://localhost:30333`. To update, pull the tag again and recreate the container. To stay on one release, use `:v0.5.0` instead of `:latest`.
+Open `http://localhost:30333`. To update, pull the tag again and recreate the container. To stay on one release, use `:v0.5.1` instead of `:latest`.
 
 v0.5 adds a `/data` volume. Create it before upgrading from v0.4, or the container cannot store settings. The compose file uses `/mnt/vault-apps/filament-match`; on TrueNAS an ixVolume can replace that host path. The root filesystem stays read-only. `/tmp` is a tmpfs and `/data` is the only persistent writable path. The process runs as UID 568.
 
@@ -79,13 +79,13 @@ To build from this repo instead of pulling the image, `docker compose up --build
 5. Install the app.
 6. Open `http://<nas-ip>:30333`.
 
-The container runs as the apps user, `568:568`. To update, open the installed app and choose **Update** so TrueNAS pulls `latest` again. To pin a release, change the image tag in the YAML to `ghcr.io/triphius/filament-match:v0.5.0` and install that version.
+The container runs as the apps user, `568:568`. To update, open the installed app and choose **Update** so TrueNAS pulls `latest` again. To pin a release, change the image tag in the YAML to `ghcr.io/triphius/filament-match:v0.5.1` and install that version.
 
 ## Optional data sources
 
 Settings can turn on two extra catalogs. Both are off by default, so a new install stays offline.
 
-- **Official vendor sources (live)** runs `scripts/update-data` inside the container and stores the result in `/data`. The bundled file remains if that run fails.
+- **Official vendor sources (live)** runs `scripts/update-data` inside the container and stores the result in `/data`. Requests are one at a time, at least 1.25 seconds apart, and a 429 waits for `Retry-After` or an exponential backoff. The bundled file remains if that run fails, and the HTTP status is shown in Settings. A schedule runs once per period.
 - **SpoolmanDB** fetches the compiled `filaments.json` from a URL you can change. The default is `https://donkie.github.io/SpoolmanDB/filaments.json`. [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) is MIT, Copyright (c) 2024 Donkie. That license permits use, copying, modification, and redistribution, including a runtime fetch. It requires the copyright notice and the permission notice to stay with any copy or substantial portion. It has no share-alike term. Filament Match does not bundle the database. The notice is shown in Settings and written to `/data/spoolmandb-LICENSE.txt` when a fetch succeeds. Official rows win when the vendor, line, and color name match. A different community hex is shown beside the official one.
 
 Spoolman itself is optional and read-only. Set its base URL, test the connection, and matched colors show an in-stock tag. An API key, if you set one, is stored only in `/data/settings.json` with mode 600 and is never written to logs. **Match against my inventory only** ranks those spools instead of the full catalog.

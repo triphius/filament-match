@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { planUpdate, settingsEqual, type SettingsDraft } from "./lib/settings-draft";
 import { normalizeHex } from "./lib/color";
 import {
   brands,
@@ -51,6 +52,7 @@ export function App() {
   const [filters, setFilters] = useState<MatchFilters>(INITIAL_FILTERS);
   const [inventory, setInventory] = useState<SpoolRecord[]>([]);
   const [inventoryOnly, setInventoryOnly] = useState(false);
+  const [settingsDirty, setSettingsDirty] = useState(false);
   const [liveOfficial, setLiveOfficial] = useState<Filament[] | null>(null);
   const [community, setCommunity] = useState<Filament[] | null>(null);
   const catalog = useMemo(
@@ -58,27 +60,50 @@ export function App() {
     [liveOfficial, community],
   );
 
-  function applyRemote(body: { official?: { filaments?: unknown }; community?: { filaments?: unknown }; inventoryOnly?: boolean } | null) {
-    if (!body) return;
-    setInventoryOnly(Boolean(body.inventoryOnly));
-    const official = body.official?.filaments;
-    const communityRows = body.community?.filaments;
-    setLiveOfficial(Array.isArray(official) && official.length > 0 ? (official as Filament[]) : null);
-    setCommunity(Array.isArray(communityRows) ? normalizeCommunity(communityRows) : null);
+  async function loadCatalogs() {
+    const [officialResponse, communityResponse] = await Promise.all([
+      fetch("/api/catalog/official"),
+      fetch("/api/catalog/community"),
+    ]);
+    if (officialResponse.ok) {
+      const body = await officialResponse.json();
+      setLiveOfficial(Array.isArray(body.filaments) && body.filaments.length > 0 ? body.filaments : null);
+    }
+    if (communityResponse.ok) {
+      const body = await communityResponse.json();
+      setCommunity(Array.isArray(body.filaments) && body.filaments.length > 0 ? normalizeCommunity(body.filaments) : null);
+    }
+  }
+
+  function go(next: Mode) {
+    if (mode === "settings" && next !== "settings" && settingsDirty && !window.confirm("Settings have unsaved changes. Leave without saving?")) {
+      return;
+    }
+    setMode(next);
   }
 
   useEffect(() => {
-    fetch("/api/settings")
-      .then((response) => (response.ok ? response.json() : null))
-      .then(async (body) => {
-        applyRemote(body);
-        if (body?.spoolmanUrl) {
+    let cancelled = false;
+    async function load() {
+      try {
+        const response = await fetch("/api/settings");
+        if (!response.ok || cancelled) return;
+        const body = await response.json();
+        setInventoryOnly(Boolean(body.inventoryOnly));
+        await loadCatalogs();
+        if (body.spoolmanUrl) {
           const inventoryResponse = await fetch("/api/spoolman/inventory");
           const inventoryBody = await inventoryResponse.json();
-          setInventory(inventoryBody.spools ?? []);
+          if (!cancelled) setInventory(inventoryBody.spools ?? []);
         }
-      })
-      .catch(() => undefined);
+      } catch {
+        // The dev server has no settings API. The bundled catalog still works.
+      }
+    }
+    void load();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const fileSources = fileState.status === "ready" ? fileState.sources : [];
@@ -154,16 +179,16 @@ export function App() {
           <span>Filament Match</span>
         </div>
         <nav aria-label="Pages">
-          <button type="button" aria-current={mode === "file" ? "page" : undefined} onClick={() => setMode("file")}>
+          <button type="button" aria-current={mode === "file" ? "page" : undefined} onClick={() => go("file")}>
             Project
           </button>
-          <button type="button" aria-current={mode === "manual" ? "page" : undefined} onClick={() => setMode("manual")}>
+          <button type="button" aria-current={mode === "manual" ? "page" : undefined} onClick={() => go("manual")}>
             Enter a color
           </button>
-          <button type="button" aria-current={mode === "colors" ? "page" : undefined} onClick={() => setMode("colors")}>
+          <button type="button" aria-current={mode === "colors" ? "page" : undefined} onClick={() => go("colors")}>
             Colors
           </button>
-          <button type="button" aria-current={mode === "settings" ? "page" : undefined} onClick={() => setMode("settings")}>
+          <button type="button" aria-current={mode === "settings" ? "page" : undefined} onClick={() => go("settings")}>
             Settings
           </button>
         </nav>
@@ -222,10 +247,10 @@ export function App() {
           <ColorsPage filters={filters} onChange={setFilters} inventory={inventory} inventoryOnly={inventoryOnly} catalog={catalog} />
         ) : mode === "settings" ? (
           <SettingsPage
-            inventoryOnly={inventoryOnly}
-            onInventoryOnly={setInventoryOnly}
+            onSaved={(body) => setInventoryOnly(Boolean(body.inventoryOnly))}
             onInventory={setInventory}
-            onSettings={applyRemote}
+            onDirty={setSettingsDirty}
+            onCatalog={() => void loadCatalogs()}
           />
         ) : (
           <>
@@ -694,36 +719,71 @@ function ExtraNotes({ match, source }: { match: RankedMatch; source: SourceColor
   );
 }
 
+function draftFrom(body: Record<string, unknown>): SettingsDraft {
+  return {
+    officialLive: Boolean(body.officialLive),
+    spoolmanDb: Boolean(body.spoolmanDb),
+    spoolmanDbUrl: String(body.spoolmanDbUrl || ""),
+    schedule: String(body.schedule || "off"),
+    spoolmanUrl: String(body.spoolmanUrl || ""),
+    inventoryOnly: Boolean(body.inventoryOnly),
+  };
+}
+
 function SettingsPage({
-  inventoryOnly,
-  onInventoryOnly,
+  onSaved,
   onInventory,
-  onSettings,
+  onDirty,
+  onCatalog,
 }: {
-  inventoryOnly: boolean;
-  onInventoryOnly: (value: boolean) => void;
+  onSaved: (body: { inventoryOnly?: boolean; spoolmanUrl?: string }) => void;
   onInventory: (spools: SpoolRecord[]) => void;
-  onSettings: (body: { official?: { filaments?: unknown }; community?: { filaments?: unknown }; inventoryOnly?: boolean } | null) => void;
+  onDirty: (dirty: boolean) => void;
+  onCatalog: () => void;
 }) {
-  const [state, setState] = useState<Record<string, unknown> | null>(null);
-  const [message, setMessage] = useState("Live sources stay off until you enable them. The bundled data is always available.");
+  const [saved, setSaved] = useState<SettingsDraft | null>(null);
+  const [draft, setDraft] = useState<SettingsDraft | null>(null);
+  const [status, setStatus] = useState<Record<string, unknown> | null>(null);
   const [keyDraft, setKeyDraft] = useState("");
+  const [keySet, setKeySet] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [banner, setBanner] = useState("Live sources stay off until you enable them and save. The bundled data is always available.");
+  const [bannerKind, setBannerKind] = useState<"note" | "ok" | "error">("note");
+  const dirty = saved !== null && draft !== null && !settingsEqual(saved, draft, keyDraft);
+
+  useEffect(() => {
+    onDirty(dirty);
+  }, [dirty, onDirty]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   async function load() {
     try {
       const response = await fetch("/api/settings");
       if (!response.ok) throw new Error("The settings API is not running.");
       const body = await response.json();
-      setState(body);
-      onSettings(body);
-      onInventoryOnly(Boolean(body.inventoryOnly));
+      const next = draftFrom(body);
+      setSaved(next);
+      setDraft((current) => (current && saved && !settingsEqual(saved, current, keyDraft) ? current : next));
+      setStatus(body);
+      setKeySet(Boolean(body.spoolmanKeySet));
+      onSaved(body);
       if (body.spoolmanUrl) {
         const inventoryResponse = await fetch("/api/spoolman/inventory");
         const inventoryBody = await inventoryResponse.json();
         onInventory(inventoryBody.spools ?? []);
       }
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Settings are unavailable.");
+      setBannerKind("error");
+      setBanner(error instanceof Error ? error.message : "Settings are unavailable.");
     }
   }
 
@@ -731,32 +791,107 @@ function SettingsPage({
     void load();
   }, []);
 
-  async function save(patch: Record<string, unknown>) {
-    const response = await fetch("/api/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...state, ...patch, spoolmanKey: keyDraft }),
-    });
+  useEffect(() => {
+    const officialRunning = Boolean((status?.official as { running?: boolean } | undefined)?.running);
+    const communityRunning = Boolean((status?.community as { running?: boolean } | undefined)?.running);
+    if (!officialRunning && !communityRunning) return;
+    const timer = window.setInterval(() => {
+      void refreshStatus();
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [status]);
+
+  async function refreshStatus() {
+    const response = await fetch("/api/settings");
+    if (!response.ok) return;
     const body = await response.json();
-    setState(body);
-    onSettings(body);
-    onInventoryOnly(Boolean(body.inventoryOnly));
-    setKeyDraft("");
-    setMessage("Saved. Nothing is fetched until you turn a source on.");
+    setStatus(body);
+    const officialRunning = Boolean(body.official?.running);
+    const communityRunning = Boolean(body.community?.running);
+    if (!officialRunning && !communityRunning) {
+      onCatalog();
+      const failed = body.official?.error || body.community?.error;
+      setBannerKind(failed ? "error" : "ok");
+      setBanner(failed ? String(failed) : "Update finished.");
+    }
+  }
+
+  async function save(): Promise<boolean> {
+    if (!draft) return false;
+    setSaving(true);
+    setBannerKind("note");
+    setBanner("Saving…");
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...draft, spoolmanKey: keyDraft }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setBannerKind("error");
+        setBanner(body.error || `Could not save (HTTP ${response.status}).`);
+        return false;
+      }
+      const next = draftFrom(body);
+      setSaved(next);
+      setDraft(next);
+      setStatus(body);
+      setKeySet(Boolean(body.spoolmanKeySet));
+      setKeyDraft("");
+      onSaved(body);
+      setBannerKind("ok");
+      setBanner("Saved.");
+      return true;
+    } catch (error) {
+      setBannerKind("error");
+      setBanner(error instanceof Error ? error.message : "Could not save.");
+      return false;
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function updateSource(kind: "official" | "community") {
+    if (!saved || !draft) return;
+    const plan = planUpdate(saved, draft, keyDraft);
+    if (plan.saveFirst) {
+      setBanner("Saving your changes, then starting the update.");
+      const ok = await save();
+      if (!ok) {
+        setBannerKind("error");
+        setBanner("Save failed, so the update did not start.");
+        return;
+      }
+    }
+    const enabled = kind === "official" ? (plan.saveFirst ? draft.officialLive : saved.officialLive) : plan.saveFirst ? draft.spoolmanDb : saved.spoolmanDb;
+    if (!enabled) {
+      setBannerKind("error");
+      setBanner(kind === "official" ? "Turn on official live updates and save before updating." : "Turn on SpoolmanDB and save before updating.");
+      return;
+    }
     const response = await fetch(`/api/sources/${kind}/update`, { method: "POST" });
-    const body = await response.json();
-    setState(body);
-    onSettings(body);
-    setMessage(body[kind]?.error || "Update finished.");
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok && response.status !== 202) {
+      setBannerKind("error");
+      setBanner(body.error || body[kind]?.error || `Update did not start (HTTP ${response.status}).`);
+      if (body.officialLive !== undefined) setStatus(body);
+      return;
+    }
+    setStatus(body);
+    setBannerKind("note");
+    setBanner("Update started. This page will show the result when the download finishes.");
   }
 
   async function testSpoolman() {
+    if (dirty) {
+      const ok = await save();
+      if (!ok) return;
+    }
     const response = await fetch("/api/spoolman/test", { method: "POST" });
     const body = await response.json();
-    setMessage(body.ok ? "Spoolman connection succeeded." : body.error || "Connection failed.");
+    setBannerKind(body.ok ? "ok" : "error");
+    setBanner(body.ok ? "Spoolman connection succeeded." : body.error || "Connection failed.");
     if (body.ok) {
       const inventoryResponse = await fetch("/api/spoolman/inventory");
       const inventoryBody = await inventoryResponse.json();
@@ -764,12 +899,37 @@ function SettingsPage({
     }
   }
 
-  const official = (state?.official ?? {}) as { updatedAt?: string; count?: number; error?: string };
-  const community = (state?.community ?? {}) as { updatedAt?: string; count?: number; error?: string };
+  async function downloadDiagnostics() {
+    const response = await fetch("/api/diagnostics");
+    if (!response.ok) {
+      setBannerKind("error");
+      setBanner(`Could not download diagnostics (HTTP ${response.status}).`);
+      return;
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "filament-match-diagnostics.zip";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const official = (status?.official ?? {}) as { updatedAt?: string; lastAttemptAt?: string; count?: number; error?: string; httpStatus?: number; running?: boolean };
+  const community = (status?.community ?? {}) as { updatedAt?: string; lastAttemptAt?: string; count?: number; error?: string; httpStatus?: number; running?: boolean };
+  const form = draft;
 
   return (
     <section className="settings">
-      <p className="note">{message}</p>
+      <div className={dirty ? "savebar is-dirty" : "savebar"} role="status">
+        <p className={bannerKind === "error" ? "warn" : bannerKind === "ok" ? "save-ok" : "note"}>
+          {dirty ? "Unsaved changes. " : ""}
+          {banner}
+        </p>
+        <button type="button" className={dirty ? "btn btn-primary" : "btn"} disabled={!dirty || saving} onClick={() => void save()}>
+          {saving ? "Saving…" : "Save"}
+        </button>
+      </div>
       <article>
         <h2>Bundled official data</h2>
         <p>Bambu Lab and Polymaker hex tables shipped in this image. Always available offline.</p>
@@ -779,16 +939,17 @@ function SettingsPage({
         <label className="checks">
           <input
             type="checkbox"
-            checked={Boolean(state?.officialLive)}
-            onChange={(event) => void save({ officialLive: event.target.checked })}
+            checked={Boolean(form?.officialLive)}
+            onChange={(event) => setDraft((current) => (current ? { ...current, officialLive: event.target.checked } : current))}
           />
           Enabled
         </label>
-        <button type="button" className="btn" onClick={() => void updateSource("official")}>
-          Update now
+        <button type="button" className="btn" disabled={official.running} onClick={() => void updateSource("official")}>
+          {official.running ? "Updating…" : "Update now"}
         </button>
         <p className="note">
-          Last update {official.updatedAt || "never"} · {official.count || 0} colors
+          Last success {official.updatedAt || "never"} · last attempt {official.lastAttemptAt || "never"} · {official.count || 0} colors
+          {official.httpStatus ? ` · HTTP ${official.httpStatus}` : ""}
           {official.error ? ` · ${official.error}` : ""}
         </p>
       </article>
@@ -803,23 +964,24 @@ function SettingsPage({
         <label className="checks">
           <input
             type="checkbox"
-            checked={Boolean(state?.spoolmanDb)}
-            onChange={(event) => void save({ spoolmanDb: event.target.checked })}
+            checked={Boolean(form?.spoolmanDb)}
+            onChange={(event) => setDraft((current) => (current ? { ...current, spoolmanDb: event.target.checked } : current))}
           />
           Enabled
         </label>
         <label className="field grow">
           URL
           <input
-            value={String(state?.spoolmanDbUrl || "")}
-            onChange={(event) => setState((current) => ({ ...current, spoolmanDbUrl: event.target.value }))}
+            value={form?.spoolmanDbUrl || ""}
+            onChange={(event) => setDraft((current) => (current ? { ...current, spoolmanDbUrl: event.target.value } : current))}
           />
         </label>
-        <button type="button" className="btn" onClick={() => void updateSource("community")}>
-          Update now
+        <button type="button" className="btn" disabled={community.running} onClick={() => void updateSource("community")}>
+          {community.running ? "Updating…" : "Update now"}
         </button>
         <p className="note">
-          Last update {community.updatedAt || "never"} · {community.count || 0} colors
+          Last success {community.updatedAt || "never"} · last attempt {community.lastAttemptAt || "never"} · {community.count || 0} colors
+          {community.httpStatus ? ` · HTTP ${community.httpStatus}` : ""}
           {community.error ? ` · ${community.error}` : ""}
         </p>
       </article>
@@ -828,14 +990,15 @@ function SettingsPage({
         <label className="field">
           Automatic updates
           <select
-            value={String(state?.schedule || "off")}
-            onChange={(event) => void save({ schedule: event.target.value })}
+            value={form?.schedule || "off"}
+            onChange={(event) => setDraft((current) => (current ? { ...current, schedule: event.target.value } : current))}
           >
             <option value="off">Off</option>
             <option value="daily">Daily</option>
             <option value="weekly">Weekly</option>
           </select>
         </label>
+        <p className="note">One run per period. A failed run waits until the next period instead of retrying immediately.</p>
       </article>
       <article>
         <h2>Spoolman</h2>
@@ -843,9 +1006,9 @@ function SettingsPage({
         <label className="field grow">
           Base URL
           <input
-            value={String(state?.spoolmanUrl || "")}
+            value={form?.spoolmanUrl || ""}
             placeholder="http://10.6.1.248"
-            onChange={(event) => setState((current) => ({ ...current, spoolmanUrl: event.target.value }))}
+            onChange={(event) => setDraft((current) => (current ? { ...current, spoolmanUrl: event.target.value } : current))}
           />
         </label>
         <label className="field">
@@ -853,27 +1016,28 @@ function SettingsPage({
           <input
             type="password"
             value={keyDraft}
-            placeholder={state?.spoolmanKeySet ? "Saved" : "Optional"}
+            placeholder={keySet ? "Saved" : "Optional"}
             onChange={(event) => setKeyDraft(event.target.value)}
           />
         </label>
-        <button type="button" className="btn" onClick={() => void save({})}>
-          Save
-        </button>
         <button type="button" className="btn" onClick={() => void testSpoolman()}>
           Test connection
         </button>
         <label className="checks">
           <input
             type="checkbox"
-            checked={inventoryOnly}
-            onChange={(event) => {
-              onInventoryOnly(event.target.checked);
-              void save({ inventoryOnly: event.target.checked });
-            }}
+            checked={Boolean(form?.inventoryOnly)}
+            onChange={(event) => setDraft((current) => (current ? { ...current, inventoryOnly: event.target.checked } : current))}
           />
           Match against my inventory only
         </label>
+      </article>
+      <article>
+        <h2>Diagnostics</h2>
+        <p>Download a zip of the version, redacted settings, source status, and recent logs. The Spoolman API key is removed.</p>
+        <button type="button" className="btn" onClick={() => void downloadDiagnostics()}>
+          Download diagnostics
+        </button>
       </article>
     </section>
   );

@@ -9,6 +9,12 @@ permissions:
   contents: read
   packages: write
 
+# A newer push to the same branch cancels the older run before it can publish.
+# Tag builds use their own group, so a main build does not cancel a release.
+concurrency:
+  group: image-${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -44,11 +50,28 @@ jobs:
             org.opencontainers.image.source=https://github.com/triphius/filament-match
             org.opencontainers.image.url=https://github.com/triphius/filament-match
 
+      - name: Publish only if this commit is still current
+        id: gate
+        run: |
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch origin main --depth=1
+          if [ "$(git rev-parse origin/main)" = "${{ github.sha }}" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "Commit ${{ github.sha }} is no longer the tip of main, so this run will not push :latest."
+          fi
+
       - uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ steps.gate.outputs.current == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
+          build-args: |
+            GIT_COMMIT=${{ github.sha }}

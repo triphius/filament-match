@@ -13,21 +13,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
-import urllib.error
-import urllib.request
 from collections import defaultdict
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts.fetchpolicy import PoliteFetcher
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = Path(__import__("os").environ.get("FILAMENT_MATCH_OUTPUT", ROOT / "data" / "filaments.json"))
 SUMMARY = OUTPUT.parent / "update-summary.md"
-USER_AGENT = "filament-match-dataset/1.0"
 TODAY = datetime.now(timezone.utc).date().isoformat()
 DROP_LIMIT = 0.10
+FETCHER = PoliteFetcher(Path(os.environ.get("FILAMENT_MATCH_HTTP_CACHE", OUTPUT.parent / "http-cache")), min_interval=1.25)
 
 POLYMAKER_XLSX = (
     "https://3491278982-files.gitbook.io/~/files/v0/b/gitbook-x-prod.appspot.com/"
@@ -117,12 +119,7 @@ FINISHES = {
 
 
 def fetch(url: str) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return response.read()
-    except urllib.error.URLError as error:
-        raise SystemExit(f"Download failed: {url} ({error})") from error
+    return FETCHER.get(url)
 
 
 def slug(value: str) -> str:
@@ -582,11 +579,14 @@ def main() -> None:
         "filaments": records,
     }
     text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
-    OUTPUT.write_text(text)
+    temporary = OUTPUT.with_suffix(".json.tmp")
+    temporary.write_text(text)
+    temporary.replace(OUTPUT)
     summary = summarize(records, bambu_missing + poly_missing)
     SUMMARY.write_text(summary)
     print(summary)
     print(f"Wrote {len(records)} filaments")
+    print(f"Official requests: {FETCHER.requests} (serialized, 1.25s apart)", file=sys.stderr)
 
 
 if __name__ == "__main__":
