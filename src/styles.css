@@ -263,6 +263,10 @@ input, select {
   border: 1px solid var(--line);
 }
 .tag-id { color: var(--id); background: var(--id-bg); border-color: transparent; }
+.tag-stock { color: var(--near); background: var(--near-bg); border-color: transparent; }
+.settings { display: grid; gap: 12px; padding: 16px; max-width: 760px; }
+.settings article { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--elev); display: grid; gap: 8px; }
+.settings h2 { margin: 0; font-size: 15px; }
 .delta-near { color: var(--near); background: var(--near-bg); border-color: transparent; }
 .delta-close { color: var(--close); background: var(--close-bg); border-color: transparent; }
 .delta-notice { color: var(--notice); background: var(--notice-bg); border-color: transparent; }

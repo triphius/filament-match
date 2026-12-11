@@ -14,6 +14,7 @@
     "fixture": "python3 scripts/build-fixture.py"
   },
   "dependencies": {
+    "fastify": "^5.12.9",
     "jszip": "^3.10.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

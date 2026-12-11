@@ -1,6 +1,10 @@
 # TrueNAS SCALE Custom App. Apps → Discover Apps → Custom App → Install via YAML.
 # Paste this file. The site is then at http://<nas-ip>:30333
 # If port 30333 is already taken, change the number on the left of 30333:8080.
+#
+# Upgrade from v0.4: add the /data volume before you update the image. v0.4 had
+# no writable data. On TrueNAS you can replace the host path with an ixVolume.
+# Example host path: /mnt/vault-apps/filament-match
 services:
   filament-match:
     image: ghcr.io/triphius/filament-match:latest
@@ -10,9 +14,11 @@ services:
     restart: unless-stopped
     read_only: true
     tmpfs:
-      - /tmp:mode=1777,size=16m
+      - /tmp:mode=1777,size=64m
+    volumes:
+      - /mnt/vault-apps/filament-match:/data
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
       interval: 30s
       timeout: 3s
       retries: 3

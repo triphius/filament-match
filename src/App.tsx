@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { normalizeHex } from "./lib/color";
 import {
   brands,
@@ -16,10 +16,11 @@ import { groupSources } from "./lib/groups";
 import { rankMatches } from "./lib/match";
 import { parse3mf } from "./lib/parse3mf";
 import type { Filament, MatchFilters, ParsedPlate, RankedMatch, SourceColor } from "./lib/types";
+import { matchInventory, mergeCatalogs, normalizeCommunity, type CatalogFilament, type SpoolRecord } from "./lib/catalog";
 import { APP_VERSION } from "./version";
 
 type Theme = "light" | "dark";
-type Mode = "file" | "manual" | "colors";
+type Mode = "file" | "manual" | "colors" | "settings";
 type FileState =
   | { status: "idle" }
   | { status: "error"; message: string }
@@ -48,6 +49,37 @@ export function App() {
   const [fileState, setFileState] = useState<FileState>({ status: "idle" });
   const [manualSource, setManualSource] = useState<SourceColor | null>(null);
   const [filters, setFilters] = useState<MatchFilters>(INITIAL_FILTERS);
+  const [inventory, setInventory] = useState<SpoolRecord[]>([]);
+  const [inventoryOnly, setInventoryOnly] = useState(false);
+  const [liveOfficial, setLiveOfficial] = useState<Filament[] | null>(null);
+  const [community, setCommunity] = useState<Filament[] | null>(null);
+  const catalog = useMemo(
+    () => mergeCatalogs({ bundled: filaments, officialLive: liveOfficial, community }),
+    [liveOfficial, community],
+  );
+
+  function applyRemote(body: { official?: { filaments?: unknown }; community?: { filaments?: unknown }; inventoryOnly?: boolean } | null) {
+    if (!body) return;
+    setInventoryOnly(Boolean(body.inventoryOnly));
+    const official = body.official?.filaments;
+    const communityRows = body.community?.filaments;
+    setLiveOfficial(Array.isArray(official) && official.length > 0 ? (official as Filament[]) : null);
+    setCommunity(Array.isArray(communityRows) ? normalizeCommunity(communityRows) : null);
+  }
+
+  useEffect(() => {
+    fetch("/api/settings")
+      .then((response) => (response.ok ? response.json() : null))
+      .then(async (body) => {
+        applyRemote(body);
+        if (body?.spoolmanUrl) {
+          const inventoryResponse = await fetch("/api/spoolman/inventory");
+          const inventoryBody = await inventoryResponse.json();
+          setInventory(inventoryBody.spools ?? []);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   const fileSources = fileState.status === "ready" ? fileState.sources : [];
   const targetNote =
@@ -131,6 +163,9 @@ export function App() {
           <button type="button" aria-current={mode === "colors" ? "page" : undefined} onClick={() => setMode("colors")}>
             Colors
           </button>
+          <button type="button" aria-current={mode === "settings" ? "page" : undefined} onClick={() => setMode("settings")}>
+            Settings
+          </button>
         </nav>
         <div className="sider-foot">
           <span>v{APP_VERSION}</span>
@@ -147,7 +182,7 @@ export function App() {
 
       <div className="main">
         <header className="topbar">
-          <h1>{mode === "file" ? "Project" : mode === "colors" ? "Colors" : "Enter a color"}</h1>
+          <h1>{mode === "file" ? "Project" : mode === "colors" ? "Colors" : mode === "settings" ? "Settings" : "Enter a color"}</h1>
           <HelpButton />
           <p className="privacy">Files stay in this browser. Nothing is uploaded.</p>
         </header>
@@ -155,6 +190,7 @@ export function App() {
         {mode === "manual" ? (
           <>
             <ManualPanel
+              catalog={catalog}
               onSource={(source) => {
                 setManualSource(source);
                 setFilters((current) => ({ ...current, brands: targetsFor(source ? [source] : []) }));
@@ -176,11 +212,21 @@ export function App() {
                 groups={[{ key: "manual", title: null, note: null, sources: [manualSource] }]}
                 filters={filters}
                 usageKnown={false}
+                inventory={inventory}
+                inventoryOnly={inventoryOnly}
+                catalog={catalog}
               />
             )}
           </>
         ) : mode === "colors" ? (
-          <ColorsPage filters={filters} onChange={setFilters} />
+          <ColorsPage filters={filters} onChange={setFilters} inventory={inventory} inventoryOnly={inventoryOnly} catalog={catalog} />
+        ) : mode === "settings" ? (
+          <SettingsPage
+            inventoryOnly={inventoryOnly}
+            onInventoryOnly={setInventoryOnly}
+            onInventory={setInventory}
+            onSettings={applyRemote}
+          />
         ) : (
           <>
             <Toolbar
@@ -196,7 +242,15 @@ export function App() {
                 {fileState.message}
               </p>
             )}
-            {fileState.status === "ready" && <FileResults state={fileState} filters={filters} />}
+            {fileState.status === "ready" && (
+              <FileResults
+                state={fileState}
+                filters={filters}
+                inventory={inventory}
+                inventoryOnly={inventoryOnly}
+                catalog={catalog}
+              />
+            )}
             {fileState.status !== "ready" && fileState.status !== "error" && (
               <p className="empty">Drop a .3mf here, or use Upload.</p>
             )}
@@ -205,7 +259,7 @@ export function App() {
 
         <footer className="foot">
           ΔE compares published hex values, not a physical spool. TD is separate and matters for HueForge. Color data{" "}
-          {dataset.dataset_version} · {filaments.length} filaments.
+          {dataset.dataset_version} · {catalog.length} filaments.
         </footer>
       </div>
     </div>
@@ -373,7 +427,19 @@ function Toolbar({
   );
 }
 
-function FileResults({ state, filters }: { state: Extract<FileState, { status: "ready" }>; filters: MatchFilters }) {
+function FileResults({
+  state,
+  filters,
+  inventory,
+  inventoryOnly,
+  catalog,
+}: {
+  state: Extract<FileState, { status: "ready" }>;
+  filters: MatchFilters;
+  inventory: SpoolRecord[];
+  inventoryOnly: boolean;
+  catalog: Filament[];
+}) {
   const groups = groupSources(state);
   return (
     <>
@@ -389,7 +455,7 @@ function FileResults({ state, filters }: { state: Extract<FileState, { status: "
           This file doesn't say which filaments were used on a plate, so every color in the project is listed together.
         </p>
       )}
-      <ResultsTable groups={groups} filters={filters} usageKnown={state.usageKnown} />
+      <ResultsTable groups={groups} filters={filters} usageKnown={state.usageKnown} inventory={inventory} inventoryOnly={inventoryOnly} catalog={catalog} />
     </>
   );
 }
@@ -398,10 +464,16 @@ function ResultsTable({
   groups,
   filters,
   usageKnown,
+  inventory = [],
+  inventoryOnly = false,
+  catalog = filaments,
 }: {
   groups: ReturnType<typeof groupSources>;
   filters: MatchFilters;
   usageKnown: boolean;
+  inventory?: SpoolRecord[];
+  inventoryOnly?: boolean;
+  catalog?: Filament[];
 }) {
   const emptyUsed = usageKnown && groups.some((group) => group.key === "used" && group.sources.length === 0);
   return (
@@ -421,7 +493,7 @@ function ResultsTable({
         </thead>
         <tbody>
           {groups.map((group) => (
-            <GroupRows key={group.key} group={group} filters={filters} />
+            <GroupRows key={group.key} group={group} filters={filters} inventory={inventory} inventoryOnly={inventoryOnly} catalog={catalog} />
           ))}
         </tbody>
       </table>
@@ -433,9 +505,15 @@ function ResultsTable({
 function GroupRows({
   group,
   filters,
+  inventory,
+  inventoryOnly,
+  catalog,
 }: {
   group: ReturnType<typeof groupSources>[number];
   filters: MatchFilters;
+  inventory: SpoolRecord[];
+  inventoryOnly: boolean;
+  catalog: Filament[];
 }) {
   return (
     <>
@@ -455,15 +533,51 @@ function GroupRows({
         </tr>
       )}
       {group.sources.map((source) => (
-        <ResultRows key={`${group.key}-${source.key}`} source={source} filters={filters} />
+        <ResultRows key={`${group.key}-${source.key}`} source={source} filters={filters} inventory={inventory} inventoryOnly={inventoryOnly} catalog={catalog} />
       ))}
     </>
   );
 }
 
-function ResultRows({ source, filters }: { source: SourceColor; filters: MatchFilters }) {
+function ResultRows({
+  source,
+  filters,
+  inventory,
+  inventoryOnly,
+  catalog,
+}: {
+  source: SourceColor;
+  filters: MatchFilters;
+  inventory: SpoolRecord[];
+  inventoryOnly: boolean;
+  catalog: Filament[];
+}) {
   const [open, setOpen] = useState(false);
-  const matches = useMemo(() => rankMatches(source, filaments, filters), [source, filters]);
+  const candidates = useMemo(() => {
+    if (!inventoryOnly) return catalog;
+    return inventory
+      .filter((spool) => spool.hex)
+      .map((spool) => ({
+        id: `spool-${spool.id}`,
+        brand: spool.vendor || "Inventory",
+        line: "In stock",
+        name: spool.name,
+        material: source.material ?? "PLA",
+        finish: source.finish ?? "basic",
+        hex: spool.hex,
+        td: null,
+        sku: null,
+        source_url: "http://spoolman.local",
+        last_verified: "2026-12-11",
+        uncertain: false,
+        notes: null,
+        multicolor: false,
+        discontinued: false,
+      }));
+  }, [catalog, inventory, inventoryOnly, source.material, source.finish]);
+  const matchFilters = inventoryOnly ? { ...filters, brands: [...new Set(candidates.map((item) => item.brand))] } : filters;
+  const matches = useMemo(() => rankMatches(source, candidates, matchFilters), [source, candidates, matchFilters]);
+  const stock = source.brand && source.name ? matchInventory({ brand: source.brand, name: source.name, hex: source.hex }, inventory) : null;
   const primary = matches[0] ?? null;
   const more = matches.slice(1);
   const grams =
@@ -494,6 +608,12 @@ function ResultRows({ source, filters }: { source: SourceColor; filters: MatchFi
           <div className="name-line">
             <span className="name">{source.title}</span>
             {source.identified && <span className="tag tag-id">identified</span>}
+            {stock && (
+              <span className="tag tag-stock" title={`Matched by ${stock.method}`}>
+                In stock · {stock.method} · {stock.spoolCount} · {Math.round(stock.remainingGrams)} g
+                {stock.locations.length ? ` · ${stock.locations.join(", ")}` : ""}
+              </span>
+            )}
             {!source.identified && source.closestNote && (
               <span className="tag" title={source.closestNote}>
                 closest known
@@ -574,18 +694,210 @@ function ExtraNotes({ match, source }: { match: RankedMatch; source: SourceColor
   );
 }
 
+function SettingsPage({
+  inventoryOnly,
+  onInventoryOnly,
+  onInventory,
+  onSettings,
+}: {
+  inventoryOnly: boolean;
+  onInventoryOnly: (value: boolean) => void;
+  onInventory: (spools: SpoolRecord[]) => void;
+  onSettings: (body: { official?: { filaments?: unknown }; community?: { filaments?: unknown }; inventoryOnly?: boolean } | null) => void;
+}) {
+  const [state, setState] = useState<Record<string, unknown> | null>(null);
+  const [message, setMessage] = useState("Live sources stay off until you enable them. The bundled data is always available.");
+  const [keyDraft, setKeyDraft] = useState("");
+
+  async function load() {
+    try {
+      const response = await fetch("/api/settings");
+      if (!response.ok) throw new Error("The settings API is not running.");
+      const body = await response.json();
+      setState(body);
+      onSettings(body);
+      onInventoryOnly(Boolean(body.inventoryOnly));
+      if (body.spoolmanUrl) {
+        const inventoryResponse = await fetch("/api/spoolman/inventory");
+        const inventoryBody = await inventoryResponse.json();
+        onInventory(inventoryBody.spools ?? []);
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Settings are unavailable.");
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function save(patch: Record<string, unknown>) {
+    const response = await fetch("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...state, ...patch, spoolmanKey: keyDraft }),
+    });
+    const body = await response.json();
+    setState(body);
+    onSettings(body);
+    onInventoryOnly(Boolean(body.inventoryOnly));
+    setKeyDraft("");
+    setMessage("Saved. Nothing is fetched until you turn a source on.");
+  }
+
+  async function updateSource(kind: "official" | "community") {
+    const response = await fetch(`/api/sources/${kind}/update`, { method: "POST" });
+    const body = await response.json();
+    setState(body);
+    onSettings(body);
+    setMessage(body[kind]?.error || "Update finished.");
+  }
+
+  async function testSpoolman() {
+    const response = await fetch("/api/spoolman/test", { method: "POST" });
+    const body = await response.json();
+    setMessage(body.ok ? "Spoolman connection succeeded." : body.error || "Connection failed.");
+    if (body.ok) {
+      const inventoryResponse = await fetch("/api/spoolman/inventory");
+      const inventoryBody = await inventoryResponse.json();
+      onInventory(inventoryBody.spools ?? []);
+    }
+  }
+
+  const official = (state?.official ?? {}) as { updatedAt?: string; count?: number; error?: string };
+  const community = (state?.community ?? {}) as { updatedAt?: string; count?: number; error?: string };
+
+  return (
+    <section className="settings">
+      <p className="note">{message}</p>
+      <article>
+        <h2>Bundled official data</h2>
+        <p>Bambu Lab and Polymaker hex tables shipped in this image. Always available offline.</p>
+      </article>
+      <article>
+        <h2>Official vendor sources (live)</h2>
+        <label className="checks">
+          <input
+            type="checkbox"
+            checked={Boolean(state?.officialLive)}
+            onChange={(event) => void save({ officialLive: event.target.checked })}
+          />
+          Enabled
+        </label>
+        <button type="button" className="btn" onClick={() => void updateSource("official")}>
+          Update now
+        </button>
+        <p className="note">
+          Last update {official.updatedAt || "never"} · {official.count || 0} colors
+          {official.error ? ` · ${official.error}` : ""}
+        </p>
+      </article>
+      <article>
+        <h2>SpoolmanDB (community)</h2>
+        <p>
+          Community filament list from SpoolmanDB. MIT License, Copyright (c) 2024 Donkie. The license lets Filament
+          Match use and redistribute it, including by fetching it at runtime, and requires that copyright notice and
+          the permission notice stay with any copy. There is no share-alike term. This app does not bundle the
+          database. A copy of the notice is written to /data when you fetch it.
+        </p>
+        <label className="checks">
+          <input
+            type="checkbox"
+            checked={Boolean(state?.spoolmanDb)}
+            onChange={(event) => void save({ spoolmanDb: event.target.checked })}
+          />
+          Enabled
+        </label>
+        <label className="field grow">
+          URL
+          <input
+            value={String(state?.spoolmanDbUrl || "")}
+            onChange={(event) => setState((current) => ({ ...current, spoolmanDbUrl: event.target.value }))}
+          />
+        </label>
+        <button type="button" className="btn" onClick={() => void updateSource("community")}>
+          Update now
+        </button>
+        <p className="note">
+          Last update {community.updatedAt || "never"} · {community.count || 0} colors
+          {community.error ? ` · ${community.error}` : ""}
+        </p>
+      </article>
+      <article>
+        <h2>Schedule</h2>
+        <label className="field">
+          Automatic updates
+          <select
+            value={String(state?.schedule || "off")}
+            onChange={(event) => void save({ schedule: event.target.value })}
+          >
+            <option value="off">Off</option>
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+          </select>
+        </label>
+      </article>
+      <article>
+        <h2>Spoolman</h2>
+        <p>Read-only. Filament Match never writes to Spoolman. The API key stays in /data and is not logged.</p>
+        <label className="field grow">
+          Base URL
+          <input
+            value={String(state?.spoolmanUrl || "")}
+            placeholder="http://10.6.1.248"
+            onChange={(event) => setState((current) => ({ ...current, spoolmanUrl: event.target.value }))}
+          />
+        </label>
+        <label className="field">
+          API key
+          <input
+            type="password"
+            value={keyDraft}
+            placeholder={state?.spoolmanKeySet ? "Saved" : "Optional"}
+            onChange={(event) => setKeyDraft(event.target.value)}
+          />
+        </label>
+        <button type="button" className="btn" onClick={() => void save({})}>
+          Save
+        </button>
+        <button type="button" className="btn" onClick={() => void testSpoolman()}>
+          Test connection
+        </button>
+        <label className="checks">
+          <input
+            type="checkbox"
+            checked={inventoryOnly}
+            onChange={(event) => {
+              onInventoryOnly(event.target.checked);
+              void save({ inventoryOnly: event.target.checked });
+            }}
+          />
+          Match against my inventory only
+        </label>
+      </article>
+    </section>
+  );
+}
+
 function ColorsPage({
   filters,
   onChange,
+  inventory,
+  inventoryOnly,
+  catalog,
 }: {
   filters: MatchFilters;
   onChange: (filters: MatchFilters) => void;
+  inventory: SpoolRecord[];
+  inventoryOnly: boolean;
+  catalog: CatalogFilament[];
 }) {
   const [query, setQuery] = useState("");
   const [vendor, setVendor] = useState("all");
   const [line, setLine] = useState("all");
   const [material, setMaterial] = useState("all");
   const [finish, setFinish] = useState("all");
+  const [source, setSource] = useState("all");
   const [sort, setSort] = useState<{ key: "brand" | "line" | "name" | "material" | "finish" | "hex"; dir: "asc" | "desc" }>({
     key: "brand",
     dir: "asc",
@@ -593,15 +905,17 @@ function ColorsPage({
   const [picked, setPicked] = useState<Filament | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
+  const vendors = useMemo(() => [...new Set(catalog.map((item) => item.brand))].sort(), [catalog]);
   const lines = useMemo(
     () =>
-      [...new Set(filaments.filter((item) => vendor === "all" || item.brand === vendor).map((item) => item.line))].sort(),
-    [vendor],
+      [...new Set(catalog.filter((item) => vendor === "all" || item.brand === vendor).map((item) => item.line))].sort(),
+    [catalog, vendor],
   );
 
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const filtered = filaments.filter((item) => {
+    const filtered = catalog.filter((item) => {
+      if (source !== "all" && item.catalogSource !== source) return false;
       if (vendor !== "all" && item.brand !== vendor) return false;
       if (line !== "all" && item.line !== line) return false;
       if (material !== "all" && item.material !== material) return false;
@@ -618,7 +932,7 @@ function ColorsPage({
       const right = (b[sort.key] ?? "").toString();
       return left.localeCompare(right) * factor || a.id.localeCompare(b.id);
     });
-  }, [query, vendor, line, material, finish, sort]);
+  }, [catalog, query, vendor, line, material, finish, source, sort]);
 
   function toggleSort(key: typeof sort.key) {
     setSort((current) =>
@@ -653,7 +967,7 @@ function ColorsPage({
             }}
           >
             <option value="all">All</option>
-            {brands.map((item) => (
+            {vendors.map((item) => (
               <option key={item}>{item}</option>
             ))}
           </select>
@@ -674,6 +988,14 @@ function ColorsPage({
             {materials.map((item) => (
               <option key={item}>{item}</option>
             ))}
+          </select>
+        </label>
+        <label className="field">
+          Source
+          <select value={source} onChange={(event) => setSource(event.target.value)}>
+            <option value="all">All</option>
+            <option value="official">Official</option>
+            <option value="community">Community</option>
           </select>
         </label>
         <label className="field">
@@ -753,12 +1075,25 @@ function ColorsPage({
                   ) : (
                     "—"
                   )}
+                  {item.catalogSource === "official" && item.alternateHex && (
+                    <div className="sub">Community {item.alternateHex}</div>
+                  )}
                 </td>
                 <td>{item.td == null ? "—" : formatTd(item.td)}</td>
                 <td className="flags">
                   {item.discontinued && <span className="tag">discontinued</span>}
                   {item.multicolor && <span className="tag">multicolor</span>}
                   {item.hex == null && <span className="tag">no official hex</span>}
+                  <span className="tag tag-id">{item.catalogSource}</span>
+                  {item.alternateHex && <span className="tag" title={`Community hex ${item.alternateHex}`}>hex differs</span>}
+                  {(() => {
+                    const stock = matchInventory({ brand: item.brand, name: item.name, hex: item.hex }, inventory);
+                    return stock ? (
+                      <span className="tag tag-stock" title={`Matched by ${stock.method}`}>
+                        in stock · {stock.method} · {stock.spoolCount}
+                      </span>
+                    ) : null;
+                  })()}
                 </td>
               </tr>
             ))}
@@ -774,6 +1109,9 @@ function ColorsPage({
             groups={[{ key: "picked", title: null, note: null, sources: [pickedSource] }]}
             filters={pickedFilters}
             usageKnown={false}
+            inventory={inventory}
+            inventoryOnly={inventoryOnly}
+            catalog={catalog}
           />
         </section>
       )}
@@ -781,9 +1119,9 @@ function ColorsPage({
   );
 }
 
-function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => void }) {
+function ManualPanel({ catalog, onSource }: { catalog: Filament[]; onSource: (source: SourceColor | null) => void }) {
   const [entry, setEntry] = useState<"catalog" | "hex">("catalog");
-  const [brand, setBrand] = useState(brands[0] ?? "Polymaker");
+  const [brand, setBrand] = useState(catalog[0]?.brand ?? brands[0] ?? "Polymaker");
   const [query, setQuery] = useState("");
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [hexText, setHexText] = useState("");
@@ -793,7 +1131,7 @@ function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => v
 
   const results = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return filaments
+    return catalog
       .filter((filament) => filament.brand === brand)
       .filter((filament) => {
         if (!needle) return true;
@@ -804,7 +1142,7 @@ function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => v
         );
       })
       .slice(0, 40);
-  }, [brand, query]);
+  }, [brand, catalog, query]);
 
   const hex = normalizeHex(hexText);
 
@@ -821,7 +1159,7 @@ function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => v
           className={entry === "catalog" ? "btn is-on" : "btn"}
           onClick={() => {
             setEntry("catalog");
-            const picked = filaments.find((filament) => filament.id === pickedId);
+            const picked = catalog.find((filament) => filament.id === pickedId);
             onSource(picked ? sourceFromFilament(picked) : null);
           }}
         >
@@ -852,7 +1190,7 @@ function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => v
                   onSource(null);
                 }}
               >
-                {brands.map((item) => (
+                {[...new Set(catalog.map((item) => item.brand))].sort().map((item) => (
                   <option key={item}>{item}</option>
                 ))}
               </select>

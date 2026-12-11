@@ -14,7 +14,7 @@ You can also skip the file and pick a library color, or type a hex.
 
 ## Privacy
 
-Parsing happens in the browser. The 3MF is unzipped locally with JSZip. There is no backend, no upload, and no analytics. A static host only sends the HTML, CSS, and JavaScript.
+Parsing happens in the browser. The 3MF is unzipped locally with JSZip and is never sent to the server. The server stores settings and, only when you turn a source on, fetched color tables. It does not upload the project file and it has no analytics.
 
 Hex values approximate a real spool. ΔE is a guide, not a promise that two prints will look the same. Transmission distance (TD) is separate from color and matters for HueForge.
 
@@ -35,13 +35,13 @@ Open the URL Vite prints. `npm run build` typechecks and writes `dist/`. `npm ru
 
 ## Docker
 
-The published image is `ghcr.io/triphius/filament-match`. It serves the static site with nginx on port 8080 and runs as a non-root user. You can override that user; TrueNAS uses UID 568. The root filesystem can be read-only when `/tmp` is a tmpfs, which is where nginx writes its pid and temp files.
+The published image is `ghcr.io/triphius/filament-match`. A small Node server on port 8080 serves the site, keeps settings in `/data`, and proxies Spoolman. It runs as UID 568. The root filesystem can be read-only. `/tmp` is a tmpfs and `/data` is the writable volume.
 
 Pull a release, or `latest` from the main branch:
 
 ```bash
 docker pull ghcr.io/triphius/filament-match:latest
-docker pull ghcr.io/triphius/filament-match:v0.4.0
+docker pull ghcr.io/triphius/filament-match:v0.5.0
 ```
 
 Run it:
@@ -49,13 +49,16 @@ Run it:
 ```bash
 docker run -d --name filament-match \
   --user 568:568 \
-  --read-only --tmpfs /tmp:mode=1777,size=16m \
+  --read-only --tmpfs /tmp:mode=1777,size=64m \
+  -v /mnt/vault-apps/filament-match:/data \
   -p 30333:8080 \
   --restart unless-stopped \
   ghcr.io/triphius/filament-match:latest
 ```
 
-Open `http://localhost:30333`. To update, pull the tag again and recreate the container. To stay on one release, use `:v0.4.0` instead of `:latest`.
+Open `http://localhost:30333`. To update, pull the tag again and recreate the container. To stay on one release, use `:v0.5.0` instead of `:latest`.
+
+v0.5 adds a `/data` volume. Create it before upgrading from v0.4, or the container cannot store settings. The compose file uses `/mnt/vault-apps/filament-match`; on TrueNAS an ixVolume can replace that host path. The root filesystem stays read-only. `/tmp` is a tmpfs and `/data` is the only persistent writable path. The process runs as UID 568.
 
 The same service is in `deploy/truenas/compose.yaml`:
 
@@ -76,11 +79,20 @@ To build from this repo instead of pulling the image, `docker compose up --build
 5. Install the app.
 6. Open `http://<nas-ip>:30333`.
 
-The container runs as the apps user, `568:568`. To update, open the installed app and choose **Update** so TrueNAS pulls `latest` again. To pin a release, change the image tag in the YAML to `ghcr.io/triphius/filament-match:v0.4.0` and install that version.
+The container runs as the apps user, `568:568`. To update, open the installed app and choose **Update** so TrueNAS pulls `latest` again. To pin a release, change the image tag in the YAML to `ghcr.io/triphius/filament-match:v0.5.0` and install that version.
+
+## Optional data sources
+
+Settings can turn on two extra catalogs. Both are off by default, so a new install stays offline.
+
+- **Official vendor sources (live)** runs `scripts/update-data` inside the container and stores the result in `/data`. The bundled file remains if that run fails.
+- **SpoolmanDB** fetches the compiled `filaments.json` from a URL you can change. The default is `https://donkie.github.io/SpoolmanDB/filaments.json`. [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) is MIT, Copyright (c) 2024 Donkie. That license permits use, copying, modification, and redistribution, including a runtime fetch. It requires the copyright notice and the permission notice to stay with any copy or substantial portion. It has no share-alike term. Filament Match does not bundle the database. The notice is shown in Settings and written to `/data/spoolmandb-LICENSE.txt` when a fetch succeeds. Official rows win when the vendor, line, and color name match. A different community hex is shown beside the official one.
+
+Spoolman itself is optional and read-only. Set its base URL, test the connection, and matched colors show an in-stock tag. An API key, if you set one, is stored only in `/data/settings.json` with mode 600 and is never written to logs. **Match against my inventory only** ranks those spools instead of the full catalog.
 
 ## Color data updates
 
-The published image does not fetch color tables. `scripts/update-data` reads Bambu Lab's hex-code PDFs on the US store and Polymaker's Hex and TD workbook, then rewrites `data/filaments.json` with stable ids and a sorted diff. A source that fails, or a brand whose count drops by more than 10%, stops the script and keeps the previous file.
+`scripts/update-data` reads Bambu Lab's hex-code PDFs on the US store and Polymaker's Hex and TD workbook, then rewrites `data/filaments.json` with stable ids and a sorted diff. A source that fails, or a brand whose count drops by more than 10%, stops the script and keeps the previous file. The image ships that file and does not fetch unless you enable a source in Settings. A failed fetch keeps the last good copy, and the bundled file remains the fallback.
 
 GitHub Actions runs that script every Monday and on demand (`.github/workflows/color-data.yml`). If the file changes, it opens or updates a pull request titled `Color data update YYYY-MM-DD`. Merge the pull request. The image workflow then publishes `latest`. On TrueNAS, open the installed app and choose **Update**.
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Rebuild data/filaments.json from official Bambu and Polymaker publications.
 
-The container never runs this. GitHub Actions runs it on a schedule and opens
-a pull request when the parsed tables change. A source that fails to download
-or parse aborts before the file is replaced. A source whose color count falls
-by more than 10% also aborts, so a broken parser cannot silently drop colors.
+GitHub Actions runs this on a schedule and opens a pull request when the
+parsed tables change. Settings can also run it inside the container, writing
+to FILAMENT_MATCH_OUTPUT so the bundled file stays untouched. A source that
+fails to download or parse aborts before the file is replaced. A source whose
+color count falls by more than 10% also aborts, so a broken parser cannot
+silently drop colors.
 """
 
 from __future__ import annotations
@@ -21,8 +23,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "data" / "filaments.json"
-SUMMARY = ROOT / "data" / "update-summary.md"
+OUTPUT = Path(__import__("os").environ.get("FILAMENT_MATCH_OUTPUT", ROOT / "data" / "filaments.json"))
+SUMMARY = OUTPUT.parent / "update-summary.md"
 USER_AGENT = "filament-match-dataset/1.0"
 TODAY = datetime.now(timezone.utc).date().isoformat()
 DROP_LIMIT = 0.10
