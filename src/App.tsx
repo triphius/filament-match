@@ -12,9 +12,11 @@ import {
   toSourceColor,
 } from "./lib/dataset";
 import { formatDelta, formatGrams, formatTd, tdNote } from "./lib/format";
+import { groupSources } from "./lib/groups";
 import { rankMatches } from "./lib/match";
 import { parse3mf } from "./lib/parse3mf";
 import type { Filament, MatchFilters, ParsedPlate, RankedMatch, SourceColor } from "./lib/types";
+import { APP_VERSION } from "./version";
 
 type Theme = "light" | "dark";
 type Mode = "file" | "manual";
@@ -39,7 +41,7 @@ const INITIAL_FILTERS: MatchFilters = {
 
 export function App() {
   const [theme, setTheme] = useState<Theme>(() =>
-    document.documentElement.dataset.theme === "dark" ? "dark" : "light",
+    document.documentElement.dataset.theme === "light" ? "light" : "dark",
   );
   const [mode, setMode] = useState<Mode>("file");
   const [fileState, setFileState] = useState<FileState>({ status: "idle" });
@@ -57,6 +59,7 @@ export function App() {
 
   function applyTheme(next: Theme) {
     document.documentElement.dataset.theme = next;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", next === "dark" ? "#141414" : "#f5f5f5");
     localStorage.setItem("filament-match-theme", next);
     setTheme(next);
   }
@@ -101,66 +104,124 @@ export function App() {
   }
 
   return (
-    <>
-      <header className="site-header">
-        <div className="brand-lockup">
-          <p className="eyebrow">Color match for 3MF projects</p>
-          <h1>Filament Match</h1>
-          <p className="lede">Drop in a project file and see the closest spool from another brand.</p>
+    <div
+      className="shell"
+      onDragOver={(event) => {
+        if (mode === "file") event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (mode !== "file") return;
+        event.preventDefault();
+        const file = event.dataTransfer.files[0];
+        if (file) void loadFile(file);
+      }}
+    >
+      <aside className="sider">
+        <div className="brand">
+          <Logo />
+          <span>Filament Match</span>
         </div>
-        <button
-          type="button"
-          className="theme-toggle"
-          onClick={() => applyTheme(theme === "dark" ? "light" : "dark")}
-          aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-        >
-          {theme === "dark" ? "Light" : "Dark"}
-        </button>
-      </header>
+        <nav aria-label="Pages">
+          <button type="button" aria-current={mode === "file" ? "page" : undefined} onClick={() => setMode("file")}>
+            Project
+          </button>
+          <button type="button" aria-current={mode === "manual" ? "page" : undefined} onClick={() => setMode("manual")}>
+            Enter a color
+          </button>
+        </nav>
+        <div className="sider-foot">
+          <span>v{APP_VERSION}</span>
+          <button
+            type="button"
+            className="text-btn"
+            onClick={() => applyTheme(theme === "dark" ? "light" : "dark")}
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          >
+            {theme === "dark" ? "Light" : "Dark"}
+          </button>
+        </div>
+      </aside>
 
-      <div className="privacy" role="note">
-        <strong>Your file stays on this machine.</strong>
-        <span>
-          Filament Match reads the 3MF in your browser. It is not uploaded, there is no account, and there is no
-          analytics. Paid models never leave this device.
-        </span>
+      <div className="main">
+        <header className="topbar">
+          <h1>{mode === "file" ? "Project" : "Enter a color"}</h1>
+          <HelpButton />
+          <p className="privacy">Files stay in this browser. Nothing is uploaded.</p>
+        </header>
+
+        {mode === "file" ? (
+          <>
+            <Toolbar
+              state={fileState}
+              filters={filters}
+              onChange={setFilters}
+              onFile={loadFile}
+              onSample={loadSample}
+              targetNote={targetNote}
+            />
+            {fileState.status === "error" && (
+              <p className="error" role="alert">
+                {fileState.message}
+              </p>
+            )}
+            {fileState.status === "ready" && <FileResults state={fileState} filters={filters} />}
+            {fileState.status !== "ready" && fileState.status !== "error" && (
+              <p className="empty">Drop a .3mf here, or use Upload.</p>
+            )}
+          </>
+        ) : (
+          <>
+            <ManualPanel
+              onSource={(source) => {
+                setManualSource(source);
+                setFilters((current) => ({ ...current, brands: targetsFor(source ? [source] : []) }));
+              }}
+            />
+            {sources.length > 0 && (
+              <Toolbar
+                state={{ status: "idle" }}
+                filters={filters}
+                onChange={setFilters}
+                onFile={loadFile}
+                onSample={loadSample}
+                targetNote={false}
+                hideFile
+              />
+            )}
+            {manualSource && (
+              <ResultsTable
+                groups={[{ key: "manual", title: null, note: null, sources: [manualSource] }]}
+                filters={filters}
+                usageKnown={false}
+              />
+            )}
+          </>
+        )}
+
+        <footer className="foot">
+          ΔE compares published hex values, not a physical spool. TD is separate and matters for HueForge. Color data{" "}
+          {dataset.dataset_version} · {filaments.length} filaments.
+        </footer>
       </div>
+    </div>
+  );
+}
 
-      <div className="modes" role="tablist" aria-label="How to choose a color">
-        <button type="button" role="tab" aria-selected={mode === "file"} onClick={() => setMode("file")}>
-          Project file
-        </button>
-        <button type="button" role="tab" aria-selected={mode === "manual"} onClick={() => setMode("manual")}>
-          Enter a color
-        </button>
-      </div>
+function Logo() {
+  return (
+    <svg className="logo" viewBox="0 0 24 24" aria-hidden="true">
+      <rect width="24" height="24" rx="4" fill="#1677ff" />
+      <path d="M7 8h10v2.2a5 5 0 0 1-10 0V8zm0 5.8V16h10v-2.2" fill="none" stroke="#fff" strokeWidth="1.6" />
+      <path d="M8 8h8" stroke="#fff" strokeWidth="1.6" />
+    </svg>
+  );
+}
 
-      {mode === "file" ? (
-        <FilePanel state={fileState} onFile={loadFile} onSample={loadSample} />
-      ) : (
-        <ManualPanel
-          onSource={(source) => {
-            setManualSource(source);
-            setFilters((current) => ({ ...current, brands: targetsFor(source ? [source] : []) }));
-          }}
-        />
-      )}
-
-      {sources.length > 0 && (
-        <Filters filters={filters} onChange={setFilters} targetNote={targetNote} />
-      )}
-
-      {mode === "file" && fileState.status === "ready" && (
-        <FileResults state={fileState} filters={filters} />
-      )}
-      {mode === "manual" && manualSource && (
-        <section className="results">
-          <h2>Matches</h2>
-          <SourceCard source={manualSource} filters={filters} />
-        </section>
-      )}
-
-      <footer className="site-footer">
+function HelpButton() {
+  return (
+    <details className="help">
+      <summary aria-label="How matching works">?</summary>
+      <div className="popover" role="note">
         <p>
           Published hex values only approximate a real spool. Lighting, finish, and batch variation all change what you
           see. ΔE is a guide to how far apart two hex values are, not a guarantee the prints will match. TD
@@ -168,15 +229,16 @@ export function App() {
           HueForge print.
         </p>
         <p>
+          Under 2 ΔE is near-identical, 2–5 is close, 5–10 is noticeable, and above 10 is rough. Exactly 2 is close;
+          exactly 5 and exactly 10 are noticeable.
+        </p>
+        <p>
           Some official tables publish the same hex for more than one color, including several whites as #FFFFFF and
           Bambu PLA Matte Charcoal as #000000. ΔE cannot tell those apart.
         </p>
-        <p className="footer-meta">
-          Color data {dataset.dataset_version} · {filaments.length} filaments · Nothing from your project is sent with
-          this page.
-        </p>
-      </footer>
-    </>
+        <p>The 3MF is read in this browser. It is not uploaded.</p>
+      </div>
+    </details>
   );
 }
 
@@ -187,58 +249,315 @@ function targetsFor(sources: SourceColor[]): string[] {
   return ["Bambu Lab"];
 }
 
-function FilePanel({
+function Toolbar({
   state,
+  filters,
+  onChange,
   onFile,
   onSample,
+  targetNote,
+  hideFile = false,
 }: {
   state: FileState;
+  filters: MatchFilters;
+  onChange: (filters: MatchFilters) => void;
   onFile: (file: File) => Promise<void>;
   onSample: () => Promise<void>;
+  targetNote: boolean;
+  hideFile?: boolean;
+}) {
+  function toggleBrand(brand: string) {
+    const next = filters.brands.includes(brand)
+      ? filters.brands.filter((item) => item !== brand)
+      : [...filters.brands, brand];
+    onChange({ ...filters, brands: next });
+  }
+
+  const brandLabel = filters.brands.length === 0 ? "No brands" : filters.brands.join(", ");
+
+  return (
+    <div className="toolbar">
+      {!hideFile && (
+        <>
+          <label className="upload">
+            Upload .3mf
+            <input
+              type="file"
+              accept=".3mf,application/vnd.ms-package.3dmanufacturing-3dmodel+xml"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void onFile(file);
+              }}
+            />
+          </label>
+          <button type="button" className="btn" onClick={() => void onSample()}>
+            Sample
+          </button>
+          {state.status === "ready" && (
+            <span className="file-chip">
+              {state.filename}
+              <span>
+                {state.sources.length} filament{state.sources.length === 1 ? "" : "s"}
+              </span>
+            </span>
+          )}
+        </>
+      )}
+      <details className="menu">
+        <summary>Brands: {brandLabel}</summary>
+        <div className="menu-panel">
+          {brands.map((brand) => (
+            <label key={brand}>
+              <input type="checkbox" checked={filters.brands.includes(brand)} onChange={() => toggleBrand(brand)} />
+              {brand}
+            </label>
+          ))}
+        </div>
+      </details>
+      <label className="field">
+        Material
+        <select
+          value={filters.material}
+          onChange={(event) => onChange({ ...filters, material: event.target.value as MatchFilters["material"] })}
+        >
+          <option value="same">Same</option>
+          <option value="any">Any</option>
+          {materials.map((material) => (
+            <option key={material} value={material}>
+              {material}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        Finish
+        <select
+          value={filters.finish}
+          onChange={(event) => onChange({ ...filters, finish: event.target.value as MatchFilters["finish"] })}
+        >
+          <option value="same">Same</option>
+          <option value="any">Any, prefer same</option>
+          {finishes.map((finish) => (
+            <option key={finish} value={finish}>
+              {finish}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        Per brand
+        <select value={filters.topN} onChange={(event) => onChange({ ...filters, topN: Number(event.target.value) })}>
+          {[1, 2, 3, 5, 8].map((count) => (
+            <option key={count} value={count}>
+              Top {count}
+            </option>
+          ))}
+        </select>
+      </label>
+      {targetNote && <span className="note">These filaments are already Bambu Lab, so the matches start with Polymaker.</span>}
+    </div>
+  );
+}
+
+function FileResults({ state, filters }: { state: Extract<FileState, { status: "ready" }>; filters: MatchFilters }) {
+  const groups = groupSources(state);
+  return (
+    <>
+      {state.warnings.length > 0 && (
+        <ul className="warnings">
+          {state.warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+      )}
+      {!state.usageKnown && (
+        <p className="note">
+          This file doesn't say which filaments were used on a plate, so every color in the project is listed together.
+        </p>
+      )}
+      <ResultsTable groups={groups} filters={filters} usageKnown={state.usageKnown} />
+    </>
+  );
+}
+
+function ResultsTable({
+  groups,
+  filters,
+  usageKnown,
+}: {
+  groups: ReturnType<typeof groupSources>;
+  filters: MatchFilters;
+  usageKnown: boolean;
+}) {
+  const emptyUsed = usageKnown && groups.some((group) => group.key === "used" && group.sources.length === 0);
+  return (
+    <div className="table-wrap">
+      <table className="grid">
+        <thead>
+          <tr>
+            <th className="col-expand" aria-label="Expand" />
+            <th>Slot</th>
+            <th className="col-swatch" aria-label="Color" />
+            <th>Source</th>
+            <th>Material</th>
+            <th className="col-num">g</th>
+            <th>Best match</th>
+            <th>ΔE</th>
+          </tr>
+        </thead>
+        <tbody>
+          {groups.map((group) => (
+            <GroupRows key={group.key} group={group} filters={filters} />
+          ))}
+        </tbody>
+      </table>
+      {emptyUsed && <p className="note">No filament in this file is marked as used.</p>}
+    </div>
+  );
+}
+
+function GroupRows({
+  group,
+  filters,
+}: {
+  group: ReturnType<typeof groupSources>[number];
+  filters: MatchFilters;
 }) {
   return (
-    <section className="panel">
-      <label
-        className="drop"
-        onDragOver={(event) => event.preventDefault()}
-        onDrop={(event) => {
-          event.preventDefault();
-          const file = event.dataTransfer.files[0];
-          if (file) void onFile(file);
-        }}
-      >
-        <input
-          type="file"
-          accept=".3mf,application/vnd.ms-package.3dmanufacturing-3dmodel+xml"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = "";
-            if (file) void onFile(file);
-          }}
-        />
-        <span className="drop-title">Drop a .3mf here</span>
-        <span className="drop-copy">or click to choose a Bambu Studio, OrcaSlicer, or PrusaSlicer project</span>
-      </label>
-      <div className="sample-row">
-        <button type="button" className="secondary" onClick={() => void onSample()}>
-          Load sample project
-        </button>
-        <p>A made-up Polymaker project with two named plates.</p>
-      </div>
-      {state.status === "error" && (
-        <p className="error" role="alert">
-          {state.message}
-        </p>
+    <>
+      {group.title && (
+        <tr className="group-row">
+          <td colSpan={8}>
+            {group.title}
+            {group.note && <span className="group-note">{group.note}</span>}
+          </td>
+        </tr>
       )}
-      {state.status === "ready" && (
-        <p className="file-name">
-          <span>{state.filename}</span>
-          <span>
-            {state.sources.length} filament{state.sources.length === 1 ? "" : "s"} with a color
-          </span>
-        </p>
+      {group.sources.length === 0 && group.title && group.key !== "unused" && (
+        <tr>
+          <td colSpan={8} className="muted">
+            No filament used on this plate.
+          </td>
+        </tr>
       )}
-    </section>
+      {group.sources.map((source) => (
+        <ResultRows key={`${group.key}-${source.key}`} source={source} filters={filters} />
+      ))}
+    </>
+  );
+}
+
+function ResultRows({ source, filters }: { source: SourceColor; filters: MatchFilters }) {
+  const [open, setOpen] = useState(false);
+  const matches = useMemo(() => rankMatches(source, filaments, filters), [source, filters]);
+  const primary = matches[0] ?? null;
+  const more = matches.slice(1);
+  const grams =
+    source.used && source.usedGrams != null && source.usedGrams > 0 ? formatGrams(source.usedGrams) : "—";
+  const material = [source.material, source.finish, source.isSupport ? "support" : null].filter(Boolean).join(" · ");
+
+  return (
+    <>
+      <tr>
+        <td>
+          {more.length > 0 && (
+            <button
+              type="button"
+              className={open ? "expander is-open" : "expander"}
+              aria-expanded={open}
+              aria-label={open ? "Hide other matches" : "Show other matches"}
+              onClick={() => setOpen((current) => !current)}
+            >
+              ▸
+            </button>
+          )}
+        </td>
+        <td className="num">{source.slot ?? "—"}</td>
+        <td>
+          <span className="swatch" style={{ background: source.hex }} title={source.hex} />
+        </td>
+        <td>
+          <div className="name-line">
+            <span className="name">{source.title}</span>
+            {source.identified && <span className="tag tag-id">identified</span>}
+            {!source.identified && source.closestNote && (
+              <span className="tag" title={source.closestNote}>
+                closest known
+              </span>
+            )}
+          </div>
+          {source.closestNote && <div className="sub">{source.closestNote}</div>}
+          {source.material == null && filters.material === "same" && (
+            <div className="sub">Material isn't set, so matches aren't limited to one material.</div>
+          )}
+          {source.finish == null && filters.finish === "same" && (
+            <div className="sub">Finish isn't set, so matches aren't limited to one finish.</div>
+          )}
+        </td>
+        <td>{material || "—"}</td>
+        <td className="num">{grams}</td>
+        <td>
+          {filters.brands.length === 0 && <span className="muted">Select a brand</span>}
+          {filters.brands.length > 0 && !primary && <span className="muted">No match</span>}
+          {primary && (
+            <span className="match-cell">
+              <span className="swatch" style={{ background: primary.filament.hex }} title={primary.filament.hex} />
+              <span>
+                {filamentLabel(primary.filament)}
+                {primary.tdMismatch && (
+                  <span className="sub warn">{tdNote(source.td, primary.filament.td, true)}</span>
+                )}
+              </span>
+            </span>
+          )}
+        </td>
+        <td>{primary && <DeltaTag match={primary} />}</td>
+      </tr>
+      {open &&
+        more.map((match) => (
+          <tr key={match.filament.id} className="extra">
+            <td />
+            <td colSpan={5}>
+              <ExtraNotes match={match} source={source} />
+            </td>
+            <td>
+              <span className="match-cell">
+                <span className="swatch" style={{ background: match.filament.hex }} />
+                <span>{filamentLabel(match.filament)}</span>
+              </span>
+            </td>
+            <td>
+              <DeltaTag match={match} />
+            </td>
+          </tr>
+        ))}
+    </>
+  );
+}
+
+function DeltaTag({ match }: { match: RankedMatch }) {
+  return (
+    <span className={`delta delta-${match.closeness.id}`}>
+      {formatDelta(match.deltaE)} {match.closeness.label.toLowerCase()}
+    </span>
+  );
+}
+
+function ExtraNotes({ match, source }: { match: RankedMatch; source: SourceColor }) {
+  const note = tdNote(source.td, match.filament.td, match.tdMismatch);
+  return (
+    <div className="extra-notes">
+      {note && <p className={match.tdMismatch ? "warn" : "sub"}>{note}</p>}
+      {match.alternates.length > 0 && (
+        <p className="sub">Same hex also listed as {match.alternates.map((item) => `${item.line} ${item.name}`).join("; ")}.</p>
+      )}
+      {match.filament.uncertain && match.filament.notes && <p className="sub">{match.filament.notes}</p>}
+      {match.filament.uncertain && <p className="sub">Hex uncertain.</p>}
+      <a href={match.filament.source_url} target="_blank" rel="noreferrer">
+        Published source
+      </a>
+    </div>
   );
 }
 
@@ -275,35 +594,35 @@ function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => v
   }
 
   return (
-    <section className="panel">
-      <div className="entry-switch">
+    <section className="manual">
+      <div className="toolbar">
         <button
           type="button"
-          aria-pressed={entry === "catalog"}
+          className={entry === "catalog" ? "btn is-on" : "btn"}
           onClick={() => {
             setEntry("catalog");
             const picked = filaments.find((filament) => filament.id === pickedId);
             onSource(picked ? sourceFromFilament(picked) : null);
           }}
         >
-          Library color
+          Library
         </button>
         <button
           type="button"
-          aria-pressed={entry === "hex"}
+          className={entry === "hex" ? "btn is-on" : "btn"}
           onClick={() => {
             setEntry("hex");
             onSource(hex ? sourceFromHex(hex, { name, material, finish }) : null);
           }}
         >
-          Type a hex
+          Hex
         </button>
       </div>
 
       {entry === "catalog" ? (
         <>
-          <div className="manual-grid">
-            <label>
+          <div className="toolbar">
+            <label className="field">
               Brand
               <select
                 value={brand}
@@ -318,7 +637,7 @@ function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => v
                 ))}
               </select>
             </label>
-            <label>
+            <label className="field grow">
               Search
               <input
                 value={query}
@@ -347,11 +666,11 @@ function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => v
               </li>
             ))}
           </ul>
-          {results.length === 40 && <p className="hint">Showing the first 40 matches. Keep typing to narrow them.</p>}
+          {results.length === 40 && <p className="note">Showing the first 40 matches. Keep typing to narrow them.</p>}
         </>
       ) : (
-        <div className="manual-grid">
-          <label>
+        <div className="toolbar">
+          <label className="field">
             Hex
             <input
               value={hexText}
@@ -365,7 +684,7 @@ function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => v
               spellCheck={false}
             />
           </label>
-          <label>
+          <label className="field">
             Name
             <input
               value={name}
@@ -377,7 +696,7 @@ function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => v
               placeholder="Optional"
             />
           </label>
-          <label>
+          <label className="field">
             Material
             <select
               value={material}
@@ -391,7 +710,7 @@ function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => v
               ))}
             </select>
           </label>
-          <label>
+          <label className="field">
             Finish
             <select
               value={finish}
@@ -405,246 +724,9 @@ function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => v
               ))}
             </select>
           </label>
-          <p className="hint">A typed hex is compared as-is. It is not a measurement of a physical spool.</p>
+          <p className="note">A typed hex is compared as-is. It is not a measurement of a physical spool.</p>
         </div>
       )}
     </section>
   );
 }
-
-function Filters({
-  filters,
-  onChange,
-  targetNote,
-}: {
-  filters: MatchFilters;
-  onChange: (filters: MatchFilters) => void;
-  targetNote: boolean;
-}) {
-  function toggleBrand(brand: string) {
-    const next = filters.brands.includes(brand)
-      ? filters.brands.filter((item) => item !== brand)
-      : [...filters.brands, brand];
-    onChange({ ...filters, brands: next });
-  }
-
-  return (
-    <section className="filters">
-      <fieldset>
-        <legend>Target brands</legend>
-        <div className="checks">
-          {brands.map((brand) => (
-            <label key={brand}>
-              <input type="checkbox" checked={filters.brands.includes(brand)} onChange={() => toggleBrand(brand)} />
-              {brand}
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <label>
-        Material
-        <select
-          value={filters.material}
-          onChange={(event) => onChange({ ...filters, material: event.target.value as MatchFilters["material"] })}
-        >
-          <option value="same">Same as this filament</option>
-          <option value="any">Any material</option>
-          {materials.map((material) => (
-            <option key={material} value={material}>
-              {material} only
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Finish
-        <select
-          value={filters.finish}
-          onChange={(event) => onChange({ ...filters, finish: event.target.value as MatchFilters["finish"] })}
-        >
-          <option value="same">Same finish</option>
-          <option value="any">Any finish, prefer the same</option>
-          {finishes.map((finish) => (
-            <option key={finish} value={finish}>
-              {finish} only
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Per brand
-        <select
-          value={filters.topN}
-          onChange={(event) => onChange({ ...filters, topN: Number(event.target.value) })}
-        >
-          {[1, 2, 3, 5, 8].map((count) => (
-            <option key={count} value={count}>
-              Top {count}
-            </option>
-          ))}
-        </select>
-      </label>
-      <p className="hint filter-hint">
-        Same finish keeps matte with matte. Under 2 ΔE is near-identical, 2–5 is close, 5–10 is noticeable, and above
-        10 is a rough match.
-        {targetNote && " These filaments are already Bambu Lab, so the matches start with Polymaker."}
-      </p>
-    </section>
-  );
-}
-
-function FileResults({ state, filters }: { state: Extract<FileState, { status: "ready" }>; filters: MatchFilters }) {
-  const used = state.sources.filter((source) => source.used === true);
-  const unused = state.sources.filter((source) => source.used === false);
-  const unknown = state.sources.filter((source) => source.used == null);
-  const groupByPlate = state.usageKnown && state.plates.length > 1;
-
-  return (
-    <section className="results">
-      {state.warnings.length > 0 && (
-        <ul className="warnings">
-          {state.warnings.map((warning) => (
-            <li key={warning}>{warning}</li>
-          ))}
-        </ul>
-      )}
-      {!state.usageKnown && (
-        <p className="hint">
-          This file doesn't say which filaments were used on a plate, so every color in the project is listed together.
-        </p>
-      )}
-      {groupByPlate &&
-        state.plates.map((plate) => {
-          const onPlate = state.sources.filter(
-            (source) => source.used !== false && source.plates.includes(plate.index),
-          );
-          return (
-            <section key={plate.index} className="plate-group">
-              <h2>{plate.name}</h2>
-              {onPlate.length === 0 ? (
-                <p className="hint">No filament used on this plate.</p>
-              ) : (
-                onPlate.map((source) => (
-                  <SourceCard key={`${plate.index}-${source.key}`} source={source} filters={filters} />
-                ))
-              )}
-            </section>
-          );
-        })}
-      {state.usageKnown && !groupByPlate && (
-        <>
-          {used.length === 0 ? (
-            <p className="hint">No filament in this file is marked as used.</p>
-          ) : (
-            used.map((source) => <SourceCard key={source.key} source={source} filters={filters} />)
-          )}
-        </>
-      )}
-      {state.usageKnown && unused.length > 0 && (
-        <section className="plate-group">
-          <h2>Unused in project</h2>
-          <p className="hint">In the file, not used on a plate.</p>
-          {unused.map((source) => (
-            <SourceCard key={source.key} source={source} filters={filters} />
-          ))}
-        </section>
-      )}
-      {unknown.length > 0 && unknown.map((source) => <SourceCard key={source.key} source={source} filters={filters} />)}
-    </section>
-  );
-}
-
-function SourceCard({ source, filters }: { source: SourceColor; filters: MatchFilters }) {
-  const matches = useMemo(() => rankMatches(source, filaments, filters), [source, filters]);
-  const primary = matches[0] ?? null;
-  const more = matches.slice(1);
-  const facts = [
-    source.slot != null ? `Slot ${source.slot}` : null,
-    source.hex,
-    source.material,
-    source.finish,
-    source.isSupport ? "Support" : null,
-    source.used && source.usedGrams != null && source.usedGrams > 0
-      ? `${formatGrams(source.usedGrams)} g`
-      : null,
-  ].filter((item): item is string => Boolean(item));
-
-  return (
-    <article className="result-card">
-      <header className="source-head">
-        <span className="swatch swatch-lg" style={{ background: source.hex }} />
-        <div className="source-copy">
-          {source.identified && <p className="kicker">Identified color</p>}
-          <h3>{source.title}</h3>
-          <p className="meta">{facts.join(" · ")}</p>
-          {source.closestNote && <p className="closest">{source.closestNote}</p>}
-          {source.material == null && filters.material === "same" && (
-            <p className="hint">Material isn't set, so matches aren't limited to one material.</p>
-          )}
-          {source.finish == null && filters.finish === "same" && (
-            <p className="hint">Finish isn't set, so matches aren't limited to one finish.</p>
-          )}
-        </div>
-      </header>
-
-      {filters.brands.length === 0 && <p className="hint match-gap">Select a target brand to see matches.</p>}
-      {filters.brands.length > 0 && !primary && (
-        <p className="hint match-gap">No filaments in the selected brands match these filters.</p>
-      )}
-      {primary && (
-        <>
-          <MatchRow match={primary} source={source} prominent />
-          {primary.tdMismatch && (
-            <p className="td-warn">{tdNote(source.td, primary.filament.td, true)}</p>
-          )}
-          {more.length > 0 && (
-            <details className="more-matches">
-              <summary>More matches</summary>
-              <ul>
-                {more.map((match) => (
-                  <li key={match.filament.id}>
-                    <MatchRow match={match} source={source} />
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </>
-      )}
-    </article>
-  );
-}
-
-function MatchRow({
-  match,
-  source,
-  prominent = false,
-}: {
-  match: RankedMatch;
-  source: SourceColor;
-  prominent?: boolean;
-}) {
-  const note = tdNote(source.td, match.filament.td, match.tdMismatch);
-  return (
-    <div className={prominent ? "match-row match-primary" : "match-row"}>
-      <span className="swatch" style={{ background: match.filament.hex }} />
-      <div className="match-copy">
-        <p className="match-title">{filamentLabel(match.filament)}</p>
-        <p className="match-stat">
-          ΔE {formatDelta(match.deltaE)} · {match.closeness.label.toLowerCase()}
-          {match.filament.uncertain ? " · hex uncertain" : ""}
-        </p>
-        {!prominent && note && <p className={match.tdMismatch ? "td-warn" : "hint"}>{note}</p>}
-        {!prominent && match.alternates.length > 0 && (
-          <p className="hint">
-            Same hex also listed as {match.alternates.map((item) => `${item.line} ${item.name}`).join("; ")}.
-          </p>
-        )}
-        {!prominent && match.filament.uncertain && match.filament.notes && (
-          <p className="hint">{match.filament.notes}</p>
-        )}
-      </div>
-    </div>
-  );
-}
-

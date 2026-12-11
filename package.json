@@ -14,8 +14,6 @@
     "fixture": "python3 scripts/build-fixture.py"
   },
   "dependencies": {
-    "@fontsource/fraunces": "^5.2.8",
-    "@fontsource/outfit": "^5.2.8",
     "jszip": "^3.10.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

@@ -41,7 +41,7 @@ Pull a release, or `latest` from the main branch:
 
 ```bash
 docker pull ghcr.io/triphius/filament-match:latest
-docker pull ghcr.io/triphius/filament-match:v0.2.0
+docker pull ghcr.io/triphius/filament-match:v0.3.0
 ```
 
 Run it:
@@ -55,7 +55,7 @@ docker run -d --name filament-match \
   ghcr.io/triphius/filament-match:latest
 ```
 
-Open `http://localhost:30333`. To update, pull the tag again and recreate the container. To stay on one release, use `:v0.2.0` instead of `:latest`.
+Open `http://localhost:30333`. To update, pull the tag again and recreate the container. To stay on one release, use `:v0.3.0` instead of `:latest`.
 
 The same service is in `deploy/truenas/compose.yaml`:
 
@@ -76,7 +76,7 @@ To build from this repo instead of pulling the image, `docker compose up --build
 5. Install the app.
 6. Open `http://<nas-ip>:30333`.
 
-The container runs as the apps user, `568:568`. To update, open the installed app and choose **Update** so TrueNAS pulls `latest` again. To pin a release, change the image tag in the YAML to `ghcr.io/triphius/filament-match:v0.2.0` and install that version.
+The container runs as the apps user, `568:568`. To update, open the installed app and choose **Update** so TrueNAS pulls `latest` again. To pin a release, change the image tag in the YAML to `ghcr.io/triphius/filament-match:v0.3.0` and install that version.
 
 ## What the parser reads
 
