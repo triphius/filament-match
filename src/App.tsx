@@ -50,7 +50,6 @@ export function App() {
   const [filters, setFilters] = useState<MatchFilters>(INITIAL_FILTERS);
 
   const fileSources = fileState.status === "ready" ? fileState.sources : [];
-  const sources = mode === "file" ? fileSources : manualSource ? [manualSource] : [];
   const targetNote =
     mode === "file" &&
     fileSources.length > 0 &&
@@ -153,7 +152,36 @@ export function App() {
           <p className="privacy">Files stay in this browser. Nothing is uploaded.</p>
         </header>
 
-        {mode === "file" ? (
+        {mode === "manual" ? (
+          <>
+            <ManualPanel
+              onSource={(source) => {
+                setManualSource(source);
+                setFilters((current) => ({ ...current, brands: targetsFor(source ? [source] : []) }));
+              }}
+            />
+            {manualSource && (
+              <Toolbar
+                state={{ status: "idle" }}
+                filters={filters}
+                onChange={setFilters}
+                onFile={loadFile}
+                onSample={loadSample}
+                targetNote={false}
+                hideFile
+              />
+            )}
+            {manualSource && (
+              <ResultsTable
+                groups={[{ key: "manual", title: null, note: null, sources: [manualSource] }]}
+                filters={filters}
+                usageKnown={false}
+              />
+            )}
+          </>
+        ) : mode === "colors" ? (
+          <ColorsPage filters={filters} onChange={setFilters} />
+        ) : (
           <>
             <Toolbar
               state={fileState}
@@ -173,35 +201,7 @@ export function App() {
               <p className="empty">Drop a .3mf here, or use Upload.</p>
             )}
           </>
-        ) : (
-          <>
-            <ManualPanel
-              onSource={(source) => {
-                setManualSource(source);
-                setFilters((current) => ({ ...current, brands: targetsFor(source ? [source] : []) }));
-              }}
-            />
-            {sources.length > 0 && (
-              <Toolbar
-                state={{ status: "idle" }}
-                filters={filters}
-                onChange={setFilters}
-                onFile={loadFile}
-                onSample={loadSample}
-                targetNote={false}
-                hideFile
-              />
-            )}
-            {manualSource && (
-              <ResultsTable
-                groups={[{ key: "manual", title: null, note: null, sources: [manualSource] }]}
-                filters={filters}
-                usageKnown={false}
-              />
-            )}
-          </>
         )}
-        {mode === "colors" && <ColorsPage filters={filters} onChange={setFilters} />}
 
         <footer className="foot">
           ΔE compares published hex values, not a physical spool. TD is separate and matters for HueForge. Color data{" "}
