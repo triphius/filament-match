@@ -1,6 +1,8 @@
 # The 3MF file is parsed in the browser. This server only serves the app,
 # stores optional fetched catalogs in /data, and proxies Spoolman.
-FROM node:22-alpine AS build
+# The frontend is built on the runner's own architecture. The runtime stage
+# is the image's architecture and only installs the small production set.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -12,8 +14,8 @@ RUN apk add --no-cache python3 poppler-utils wget \
  && addgroup -g 568 -S filament \
  && adduser -u 568 -S -G filament filament
 WORKDIR /app
-COPY --from=build /app/package.json /app/package-lock.json ./
-COPY --from=build /app/node_modules ./node_modules
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/data/filaments.json ./data/filaments.json
 COPY --from=build /app/scripts/update-data ./scripts/update-data
