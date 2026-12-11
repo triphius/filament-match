@@ -41,7 +41,7 @@ Pull a release, or `latest` from the main branch:
 
 ```bash
 docker pull ghcr.io/triphius/filament-match:latest
-docker pull ghcr.io/triphius/filament-match:v0.3.0
+docker pull ghcr.io/triphius/filament-match:v0.4.0
 ```
 
 Run it:
@@ -55,7 +55,7 @@ docker run -d --name filament-match \
   ghcr.io/triphius/filament-match:latest
 ```
 
-Open `http://localhost:30333`. To update, pull the tag again and recreate the container. To stay on one release, use `:v0.3.0` instead of `:latest`.
+Open `http://localhost:30333`. To update, pull the tag again and recreate the container. To stay on one release, use `:v0.4.0` instead of `:latest`.
 
 The same service is in `deploy/truenas/compose.yaml`:
 
@@ -76,7 +76,15 @@ To build from this repo instead of pulling the image, `docker compose up --build
 5. Install the app.
 6. Open `http://<nas-ip>:30333`.
 
-The container runs as the apps user, `568:568`. To update, open the installed app and choose **Update** so TrueNAS pulls `latest` again. To pin a release, change the image tag in the YAML to `ghcr.io/triphius/filament-match:v0.3.0` and install that version.
+The container runs as the apps user, `568:568`. To update, open the installed app and choose **Update** so TrueNAS pulls `latest` again. To pin a release, change the image tag in the YAML to `ghcr.io/triphius/filament-match:v0.4.0` and install that version.
+
+## Color data updates
+
+The published image does not fetch color tables. `scripts/update-data` reads Bambu Lab's hex-code PDFs on the US store and Polymaker's Hex and TD workbook, then rewrites `data/filaments.json` with stable ids and a sorted diff. A source that fails, or a brand whose count drops by more than 10%, stops the script and keeps the previous file.
+
+GitHub Actions runs that script every Monday and on demand (`.github/workflows/color-data.yml`). If the file changes, it opens or updates a pull request titled `Color data update YYYY-MM-DD`. Merge the pull request. The image workflow then publishes `latest`. On TrueNAS, open the installed app and choose **Update**.
+
+The workflow can open the pull request only when the repository setting **Allow GitHub Actions to create and approve pull requests** is enabled (Settings → Actions).
 
 ## What the parser reads
 

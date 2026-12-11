@@ -5,13 +5,15 @@ export type Filament = {
   material: string;
   finish: string;
   name: string;
-  hex: string;
+  hex: string | null;
   td: number | null;
   sku: string | null;
   source_url: string;
   last_verified: string;
   uncertain: boolean;
   notes: string | null;
+  multicolor: boolean;
+  discontinued: boolean;
 };
 
 export type Dataset = {
@@ -86,6 +88,7 @@ export type MatchFilters = {
   topN: number;
   material: "same" | "any" | string;
   finish: "same" | "any" | string;
+  includeMulticolor?: boolean;
 };
 
 export type RankedMatch = {

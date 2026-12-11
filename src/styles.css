@@ -297,6 +297,13 @@ input, select {
 .catalog-hit small { display: block; color: var(--muted); font-size: 12px; }
 .catalog-hit.is-selected { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .manual .toolbar:first-child { border-bottom: 0; }
+.colors .note { display: flex; gap: 8px; align-items: center; }
+.colors .note a { margin-left: 4px; }
+.sort { border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.hex-btn { border: 0; background: transparent; color: var(--ink); cursor: pointer; font-variant-numeric: tabular-nums; }
+.flags { display: flex; gap: 4px; }
+.grid tr.is-picked td { background: color-mix(in srgb, var(--accent) 12%, var(--elev)); }
+.checks { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; color: var(--muted); font-size: 12px; }
 .foot {
   margin-top: auto;
   padding: 12px 16px 16px;

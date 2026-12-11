@@ -1,0 +1,591 @@
+#!/usr/bin/env python3
+"""Rebuild data/filaments.json from official Bambu and Polymaker publications.
+
+The container never runs this. GitHub Actions runs it on a schedule and opens
+a pull request when the parsed tables change. A source that fails to download
+or parse aborts before the file is replaced. A source whose color count falls
+by more than 10% also aborts, so a broken parser cannot silently drop colors.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from collections import defaultdict
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / "data" / "filaments.json"
+SUMMARY = ROOT / "data" / "update-summary.md"
+USER_AGENT = "filament-match-dataset/1.0"
+TODAY = datetime.now(timezone.utc).date().isoformat()
+DROP_LIMIT = 0.10
+
+POLYMAKER_XLSX = (
+    "https://3491278982-files.gitbook.io/~/files/v0/b/gitbook-x-prod.appspot.com/"
+    "o/spaces%2FCp7LK0pgIUpVwJdO2wqk%2Fuploads%2Feb3zLmXWDK9ubuprD4Pj%2F"
+    "Hex%20and%20TD%20Info.xlsx?alt=media&token=1ff0a2a5-e82e-4bde-8dea-540d1eaf920c"
+)
+POLYMAKER_PAGE = (
+    "https://wiki.polymaker.com/polymaker-products/more-about-our-products/"
+    "hex-codes-and-transmission-distances"
+)
+STORE = "https://us.store.bambulab.com/products/"
+
+# Image-only official PDF. Colors were read from that file; the hash must match
+# or the job stops instead of guessing.
+SILK_MULTI_SHA256 = "d245722a06394bef0d6fb2194b62d17414229d331caa19325d1ef11d0b55f7de"
+SILK_MULTI_COLORS = [
+    ("Mystic Magenta", ["#720062", "#3A913F"]),
+    ("Phantom Blue", ["#00629B", "#000000"]),
+    ("Velvet Eclipse", ["#000000", "#A34342"]),
+    ("Midnight Blaze", ["#0047BB", "#7D1B49"]),
+    ("Gilded Rose", ["#FF9425", "#FCA2BF"]),
+    ("Blue Hawaii", ["#60A4E8", "#4CE4A0"]),
+    ("Neon City", ["#0047BB", "#BB22A3"]),
+    ("Aurora Purple", ["#7F3696", "#006EC9"]),
+    ("South Beach", ["#F772A4", "#00918B"]),
+    ("Dawn Radiance", ["#EC984C", "#6CD4BC", "#A66EB9", "#D87694"]),
+]
+
+# handle, line, material, finish, line_is_multicolor, line_discontinued
+BAMBU_LINES = [
+    ("pla-basic-filament", "PLA Basic", "PLA", "basic", False, False),
+    ("pla-matte", "PLA Matte", "PLA", "matte", False, False),
+    ("pla-silk-upgrade", "PLA Silk+", "PLA", "silk", False, False),
+    ("pla-metal", "PLA Metal", "PLA", "metallic", False, False),
+    ("pla-sparkle", "PLA Sparkle", "PLA", "sparkle", False, False),
+    ("pla-marble", "PLA Marble", "PLA", "marble", False, False),
+    ("pla-galaxy", "PLA Galaxy", "PLA", "galaxy", False, False),
+    ("pla-glow", "PLA Glow", "PLA", "glow", False, False),
+    ("pla-wood", "PLA Wood", "PLA", "wood", False, False),
+    ("pla-translucent", "PLA Translucent", "PLA", "translucent", False, False),
+    ("pla-tough-upgrade", "PLA Tough+", "PLA", "basic", False, False),
+    ("pla-pure", "PLA Pure", "PLA", "basic", False, False),
+    ("pla-basic-gradient", "PLA Basic Gradient", "PLA", "gradient", True, False),
+    ("pla-silk-multi-color", "PLA Silk Multi-Color", "PLA", "silk", True, False),
+    ("pla-aero", "PLA Aero", "PLA", "aero", False, False),
+    ("pla-cf", "PLA-CF", "PLA", "cf", False, False),
+    ("petg-hf", "PETG HF", "PETG", "basic", False, True),
+    ("petg-basic", "PETG Basic", "PETG", "basic", False, False),
+    ("petg-matte", "PETG Matte", "PETG", "matte", False, False),
+    ("petg-translucent", "PETG Translucent", "PETG", "translucent", False, False),
+    ("petg-cf", "PETG-CF", "PETG", "cf", False, False),
+    ("abs-filament", "ABS", "ABS", "basic", False, False),
+    ("abs-gf", "ABS-GF", "ABS", "gf", False, False),
+    ("asa-filament", "ASA", "ASA", "basic", False, False),
+    ("asa-aero", "ASA Aero", "ASA", "aero", False, False),
+    ("asa-cf", "ASA-CF", "ASA", "cf", False, False),
+    ("pc-filament", "PC", "PC", "basic", False, False),
+    ("pc-fr", "PC FR", "PC", "basic", False, False),
+    ("tpu-95a-hf", "TPU 95A HF", "TPU", "basic", False, False),
+    ("tpu-for-ams", "TPU for AMS", "TPU", "basic", False, False),
+    ("tpu-85a-tpu-90a", "TPU 90A", "TPU", "basic", False, False),
+    ("tpu-75a-2-85mm", "TPU 75A", "TPU", "basic", False, False),
+    ("pa6-cf", "PA6-CF", "PA", "cf", False, False),
+    ("pa6-gf", "PA6-GF", "PA", "gf", False, False),
+    ("paht-cf", "PAHT-CF", "PA", "cf", False, False),
+    ("pet-cf", "PET-CF", "PET", "cf", False, False),
+    ("ppa-cf", "PPA-CF", "PPA", "cf", False, False),
+    ("pps-cf", "PPS-CF", "PPS", "cf", False, False),
+    ("pva", "PVA", "PVA", "support", False, False),
+    ("support-for-pla-petg", "Support for PLA/PETG", "Support", "support", False, False),
+    ("support-for-pla-new", "Support for PLA", "Support", "support", False, False),
+    ("support-for-abs", "Support for ABS", "Support", "support", False, False),
+    ("support-for-pa-pet", "Support for PA/PET", "Support", "support", False, True),
+]
+
+PA6_GF_DISCONTINUED = {"yellow", "lime", "brown"}
+
+MATERIALS = {
+    "PLA", "PETG", "PET", "ABS", "ASA", "TPU", "PC", "PC-ABS", "PC-PBT",
+    "PA", "PPA", "PPS", "PVA", "BVOH", "CoPE", "PVB", "Support", "Other",
+}
+FINISHES = {
+    "basic", "standard", "matte", "silk", "metallic", "satin", "translucent",
+    "neon", "galaxy", "glow", "marble", "starlight", "celestial", "special",
+    "sparkle", "wood", "aero", "cf", "gf", "gradient", "support",
+}
+
+
+def fetch(url: str) -> bytes:
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return response.read()
+    except urllib.error.URLError as error:
+        raise SystemExit(f"Download failed: {url} ({error})") from error
+
+
+def slug(value: str) -> str:
+    text = value.lower().replace("™", "").replace("®", "")
+    text = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+    return text or "filament"
+
+
+def camel_spaces(name: str) -> str:
+    if " " in name:
+        return name
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name)
+
+
+def parse_hex_groups(text: str) -> list[tuple[str, list[str]]]:
+    groups: list[tuple[str, list[str]]] = []
+    pattern = re.compile(
+        r"([A-Za-z][A-Za-z0-9 .+'’()/\-]{0,80}?)\s*Hex:\s*((?:#[0-9A-Fa-f]{6}\s*,\s*)*#[0-9A-Fa-f]{6})",
+        re.S,
+    )
+    for match in pattern.finditer(text.replace("\x0c", "\n")):
+        name = re.sub(r"\s+", " ", match.group(1)).strip(" -")
+        name = name.split("Hex Code Table")[-1].strip()
+        name = re.sub(r"^(?:Bambu Lab|Filament Hex Code Table)\s*", "", name).strip()
+        hexes = [item.upper() for item in re.findall(r"#[0-9A-Fa-f]{6}", match.group(2))]
+        if not name or not hexes or name.lower().startswith("hex"):
+            continue
+        groups.append((camel_spaces(name), hexes))
+    return groups
+
+
+def pdf_text(blob: bytes) -> str:
+    path = Path("/tmp/filament-match-hex.pdf")
+    path.write_bytes(blob)
+    try:
+        return subprocess.check_output(
+            ["pdftotext", "-raw", str(path), "-"],
+            text=True,
+            errors="replace",
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError) as error:
+        raise SystemExit(f"pdftotext failed: {error}") from error
+
+
+def page_color_names(html: str) -> list[str]:
+    found = re.findall(r'value="([^"]+?)\s*\(\d{4,6}\)"', html)
+    names = []
+    seen: set[str] = set()
+    for name in found:
+        clean = re.sub(r"\s+", " ", name).strip(" -")
+        clean = re.sub(r"^[A-Z0-9-]+ -\s*", "", clean)
+        key = clean.lower()
+        if not clean or key in seen:
+            continue
+        seen.add(key)
+        names.append(clean)
+    return names
+
+
+def bambu_records() -> tuple[list[dict], list[str]]:
+    records: list[dict] = []
+    missing: list[str] = []
+    for handle, line, material, finish, multi_line, discontinued_line in BAMBU_LINES:
+        if material not in MATERIALS or finish not in FINISHES:
+            raise SystemExit(f"Bad classification for {line}")
+        url = STORE + handle
+        html = fetch(url).decode("utf-8", "replace")
+        pdfs = []
+        for link in re.findall(r"https:[^\"'\\ ]+\.pdf", html, flags=re.I):
+            if "hex" in link.lower() and link not in pdfs:
+                pdfs.append(link)
+        if not pdfs:
+            for name in page_color_names(html) or ["Unspecified"]:
+                note = "No official hex table is published for this color."
+                if discontinued_line:
+                    note = "Discontinued. " + note
+                records.append(blank(line, material, finish, name, url, note, multi_line, discontinued_line))
+                missing.append(f"Bambu Lab {line} {name}")
+            continue
+        parsed_any = False
+        for pdf in pdfs:
+            blob = fetch(pdf)
+            digest = hashlib.sha256(blob).hexdigest()
+            if handle == "pla-silk-multi-color":
+                if digest != SILK_MULTI_SHA256:
+                    raise SystemExit(
+                        "PLA Silk Multi-Color hex PDF changed or is not the pinned official file. "
+                        "Re-read the table before updating colors."
+                    )
+                groups = SILK_MULTI_COLORS
+            else:
+                groups = parse_hex_groups(pdf_text(blob))
+                if not groups:
+                    raise SystemExit(f"Hex PDF parsed zero colors: {pdf}")
+            parsed_any = True
+            pdf_line = line
+            if "TPU_85A" in pdf or "TPU 85A" in pdf:
+                pdf_line = "TPU 85A"
+            elif "TPU_90A" in pdf or "TPU 90A" in pdf:
+                pdf_line = "TPU 90A"
+            for name, hexes in groups:
+                color_discontinued = discontinued_line or (
+                    line == "PA6-GF" and name.lower() in PA6_GF_DISCONTINUED
+                )
+                notes = None
+                if len(hexes) > 1:
+                    notes = "Official hexes: " + ", ".join(hexes) + ". Matching uses the first."
+                if color_discontinued:
+                    notes = "Discontinued." + (f" {notes}" if notes else "")
+                records.append(
+                    {
+                        "brand": "Bambu Lab",
+                        "line": pdf_line,
+                        "material": material,
+                        "finish": finish,
+                        "name": name,
+                        "hex": hexes[0],
+                        "td": None,
+                        "sku": None,
+                        "source_url": url,
+                        "last_verified": TODAY,
+                        "uncertain": False,
+                        "notes": notes,
+                        "multicolor": multi_line or len(hexes) > 1,
+                        "discontinued": color_discontinued,
+                    }
+                )
+        if not parsed_any:
+            raise SystemExit(f"No hex table parsed for {line} ({url})")
+    return records, missing
+
+
+def blank(line, material, finish, name, url, note, multi, discontinued) -> dict:
+    return {
+        "brand": "Bambu Lab",
+        "line": line,
+        "material": material,
+        "finish": finish,
+        "name": name,
+        "hex": None,
+        "td": None,
+        "sku": None,
+        "source_url": url,
+        "last_verified": TODAY,
+        "uncertain": False,
+        "notes": note,
+        "multicolor": multi,
+        "discontinued": discontinued,
+    }
+
+
+def normalize_line(value: str) -> str:
+    text = value.replace("™", "").replace("®", "").replace("–", "-")
+    return re.sub(r"\s+", " ", text).strip().replace("PolyMaker", "Polymaker")
+
+
+def material_of(line: str) -> str:
+    blob = line.lower()
+    if "pc-abs" in blob or "pc abs" in blob:
+        return "PC-ABS"
+    if "cope" in blob:
+        return "CoPE"
+    if "petg" in blob:
+        return "PETG"
+    if "pps" in blob:
+        return "PPS"
+    if re.search(r"\bpet\b", blob) or "pet-" in blob:
+        return "PET"
+    if "abs" in blob:
+        return "ABS"
+    if "asa" in blob:
+        return "ASA"
+    if "tpu" in blob:
+        return "TPU"
+    if "pc-pbt" in blob or "pc pbt" in blob:
+        return "PC-PBT"
+    if re.search(r"\bpc\b", blob) or blob.startswith("pc"):
+        return "PC"
+    if "ppa" in blob:
+        return "PPA"
+    if any(token in blob for token in ("pa6", "pa12", "copa", "nylon")) or re.search(r"\bpa\b", blob):
+        return "PA"
+    if "pla" in blob:
+        return "PLA"
+    if "polysmooth" in blob:
+        return "PVB"
+    if "pva" in blob:
+        return "PVA"
+    if "bvoh" in blob:
+        return "BVOH"
+    if any(token in blob for token in ("support", "dissolve", "polycast")):
+        return "Support" if "support" in blob or "dissolve" in blob else "Other"
+    return "Other"
+
+
+def finish_of(line: str, name: str) -> str:
+    blob = f"{line} {name}".lower()
+    line_l = line.lower()
+    if re.search(r"(^|[^a-z])cf\d*|carbon", blob) or "-cf" in line_l:
+        return "cf"
+    if re.search(r"(^|[^a-z])gf\d*|glass", blob) or "-gf" in line_l:
+        return "gf"
+    if "marble" in blob:
+        return "marble"
+    if "silk" in blob:
+        return "silk"
+    if "sparkle" in blob:
+        return "sparkle"
+    if "wood" in blob:
+        return "wood"
+    if "gradient" in blob or "dual" in blob:
+        return "gradient"
+    if "metallic" in blob or re.search(r"\bmetal\b", blob):
+        return "metallic"
+    if "translucent" in blob:
+        return "translucent"
+    if "neon" in blob:
+        return "neon"
+    if "galaxy" in blob:
+        return "galaxy"
+    if "glow" in blob or "luminous" in blob:
+        return "glow"
+    if "starlight" in blob:
+        return "starlight"
+    if "celestial" in blob:
+        return "celestial"
+    if "satin" in blob or "pla+" in line_l:
+        return "satin"
+    if "matte" in blob or line_l == "polyterra pla":
+        return "matte"
+    if "aero" in blob or "lw-pla" in blob:
+        return "aero"
+    if "pla" in line_l:
+        return "basic"
+    return "standard"
+
+
+def read_xlsx(blob: bytes) -> list[dict[str, str]]:
+    import xml.etree.ElementTree as ET
+    import zipfile
+    from io import BytesIO
+
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    with zipfile.ZipFile(BytesIO(blob)) as archive:
+        shared = ET.fromstring(archive.read("xl/sharedStrings.xml"))
+        strings = [
+            "".join(node.text or "" for node in item.iter(f"{ns}t"))
+            for item in shared.findall(f"{ns}si")
+        ]
+        sheet = ET.fromstring(archive.read("xl/worksheets/sheet1.xml"))
+        rows: list[dict[str, str]] = []
+        for row in sheet.findall(f"{ns}sheetData/{ns}row"):
+            values: dict[str, str] = {}
+            for cell in row.findall(f"{ns}c"):
+                ref = cell.get("r") or ""
+                column = "".join(ch for ch in ref if ch.isalpha())
+                node = cell.find(f"{ns}v")
+                value = node.text if node is not None and node.text else ""
+                if cell.get("t") == "s" and value != "":
+                    value = strings[int(value)]
+                values[column] = value
+            if any(part.strip() for part in values.values()):
+                rows.append(values)
+    header = rows[0]
+    expected = ["SKU", "Product Name", "Color Name", "HEX Code", "TD"]
+    if [header.get("A"), header.get("B"), header.get("C"), header.get("D"), header.get("E")] != expected:
+        raise SystemExit(f"Polymaker workbook header changed: {header}")
+    return rows[1:]
+
+
+def accessory(line: str, name: str) -> bool:
+    blob = f"{line} {name}".lower()
+    tokens = ("polybox", "polydryer", "nebulizer", "sample box", "dryer box")
+    return any(token in blob for token in tokens) or name.strip().upper() in {"NA", "RANDOM", ""}
+
+
+def polymaker_records(rows: list[dict[str, str]]) -> tuple[list[dict], list[str]]:
+    grouped: dict[tuple[str, str, str], dict] = {}
+    missing: list[str] = []
+    for row in rows:
+        line = normalize_line(row.get("B") or "")
+        name = re.sub(r"\s+", " ", (row.get("C") or "").strip())
+        raw = (row.get("D") or "").strip()
+        sku = (row.get("A") or "").strip() or None
+        if accessory(line, name) or not line or not name:
+            continue
+        hexes = [f"#{item.upper()}" for item in re.findall(r"#?([0-9A-Fa-f]{6})", raw)]
+        bundle = "*" in name or ("," in name and not hexes)
+        if bundle and not hexes:
+            continue
+        material = material_of(line)
+        finish = finish_of(line, name)
+        if material not in MATERIALS or finish not in FINISHES:
+            raise SystemExit(f"Unclassified Polymaker row {line} / {name}: {material} {finish}")
+        td_raw = (row.get("E") or "").strip()
+        td: float | int | None
+        if not td_raw:
+            td = None
+        elif re.fullmatch(r"\d+(\.\d+)?", td_raw):
+            number = float(td_raw)
+            td = int(number) if number.is_integer() else number
+        else:
+            raise SystemExit(f"Unexpected Polymaker TD {td_raw!r} for {line} {name}")
+        multi = len(hexes) > 1 or "gradient" in line.lower() or "dual" in line.lower()
+        notes = None
+        hex_color = hexes[0] if hexes else None
+        if len(hexes) > 1:
+            notes = "Official hexes: " + ", ".join(hexes) + ". Matching uses the first."
+        if hex_color is None:
+            notes = "No hex in the official Polymaker workbook."
+            missing.append(f"Polymaker {line} {name}")
+        record = {
+            "brand": "Polymaker",
+            "line": line,
+            "material": material,
+            "finish": finish,
+            "name": name,
+            "hex": hex_color,
+            "td": td,
+            "sku": sku,
+            "source_url": POLYMAKER_PAGE,
+            "last_verified": TODAY,
+            "uncertain": False,
+            "notes": notes,
+            "multicolor": multi,
+            "discontinued": False,
+        }
+        key = (line, name, hex_color or "")
+        current = grouped.get(key)
+        if current is None or (current["td"] is None and td is not None):
+            grouped[key] = record
+    return list(grouped.values()), missing
+
+
+def existing_records() -> dict[tuple[str, str, str, str], dict]:
+    if not OUTPUT.exists():
+        return {}
+    data = json.loads(OUTPUT.read_text())
+    index: dict[tuple[str, str, str, str], dict] = {}
+    for filament in data.get("filaments", []):
+        hex_color = filament.get("hex") or ""
+        index[(filament["brand"], filament["line"], filament["name"], hex_color)] = filament
+    return index
+
+
+def assign_ids(records: list[dict], previous: dict[tuple[str, str, str, str], dict]) -> list[dict]:
+    seen: set[str] = set()
+    used_ids = {item["id"] for item in previous.values()}
+    ordered = []
+    for record in records:
+        key = (record["brand"], record["line"], record["name"], record["hex"] or "")
+        prior = previous.get(key)
+        if prior is not None:
+            ident = prior["id"]
+            same = all(
+                prior.get(field) == record.get(field)
+                for field in ("material", "finish", "td", "sku", "notes", "multicolor", "discontinued", "hex")
+            )
+            if same:
+                record["last_verified"] = prior.get("last_verified", record["last_verified"])
+        else:
+            base = slug(f"{record['brand']}-{record['line']}-{record['name']}")
+            ident = base
+            if ident in seen or ident in used_ids:
+                ident = slug(f"{base}-{record['sku'] or record['hex'] or 'no-hex'}")
+            n = 2
+            while ident in seen or ident in used_ids:
+                ident = f"{base}-{n}"
+                n += 1
+        seen.add(ident)
+        ordered.append({"id": ident, **record})
+    return ordered
+
+
+def guard_drop(previous: dict, records: list[dict]) -> None:
+    if not previous:
+        return
+    old = json.loads(OUTPUT.read_text())
+    old_counts = defaultdict(int)
+    for filament in old["filaments"]:
+        old_counts[filament["brand"]] += 1
+    new_counts = defaultdict(int)
+    for record in records:
+        new_counts[record["brand"]] += 1
+    for brand, old_count in old_counts.items():
+        new_count = new_counts[brand]
+        if old_count and new_count < old_count * (1 - DROP_LIMIT):
+            raise SystemExit(
+                f"{brand} color count dropped from {old_count} to {new_count} "
+                f"(more than {int(DROP_LIMIT * 100)}%). Refusing to replace the dataset."
+            )
+
+
+def summarize(records: list[dict], missing: list[str]) -> str:
+    counts: dict[tuple[str, str], int] = defaultdict(int)
+    for record in records:
+        counts[(record["brand"], record["line"])] += 1
+    lines = [f"Color data update {TODAY}", ""]
+    for brand in ("Bambu Lab", "Polymaker"):
+        total = sum(count for (item_brand, _), count in counts.items() if item_brand == brand)
+        lines.append(f"{brand}: {total}")
+        for (item_brand, line), count in sorted(counts.items()):
+            if item_brand == brand:
+                lines.append(f"- {line}: {count}")
+        lines.append("")
+    lines.append(f"Colors without an official hex: {len(missing)}")
+    for item in missing:
+        lines.append(f"- {item}")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> None:
+    previous = existing_records()
+    previous_version = TODAY
+    if OUTPUT.exists():
+        previous_version = json.loads(OUTPUT.read_text()).get("dataset_version", TODAY)
+    polymaker, poly_missing = polymaker_records(read_xlsx(fetch(POLYMAKER_XLSX)))
+    bambu, bambu_missing = bambu_records()
+    records = bambu + polymaker
+    guard_drop(previous, records)
+    records.sort(key=lambda item: (item["brand"], item["line"], item["name"], item["hex"] or "", item["sku"] or ""))
+    records = assign_ids(records, previous)
+    changed = len(records) != len(previous)
+    if not changed:
+        for record in records:
+            key = (record["brand"], record["line"], record["name"], record["hex"] or "")
+            prior = previous.get(key)
+            if prior is None or prior.get("last_verified") != record["last_verified"]:
+                changed = True
+                break
+            if any(prior.get(field) != record.get(field) for field in ("id", "material", "finish", "td", "notes", "multicolor", "discontinued")):
+                changed = True
+                break
+    payload = {
+        "schema_version": 1,
+        "dataset_version": TODAY if changed else previous_version,
+        "notes": (
+            "Hex codes are copied from official publications. They approximate a physical spool. "
+            "Bambu Lab hexes come from the hex-code PDFs linked on the US store product pages. "
+            "Colors with no published hex are stored with hex null and are not matched. "
+            "Polymaker hex and TD values come from the official Hex and TD workbook. "
+            "Multi-color and gradient spools are flagged and left out of single-color matching "
+            "unless that option is turned on. TD is transmission distance in millimeters."
+        ),
+        "sources": [
+            {
+                "brand": "Bambu Lab",
+                "url": "https://us.store.bambulab.com/products/pla-basic-filament",
+                "note": f"Hex-code PDFs linked from Bambu Lab US store product pages, fetched {TODAY}.",
+            },
+            {
+                "brand": "Polymaker",
+                "url": POLYMAKER_PAGE,
+                "note": f"Hex and TD Info.xlsx linked from the Polymaker wiki, fetched {TODAY}.",
+            },
+        ],
+        "filaments": records,
+    }
+    text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    OUTPUT.write_text(text)
+    summary = summarize(records, bambu_missing + poly_missing)
+    SUMMARY.write_text(summary)
+    print(summary)
+    print(f"Wrote {len(records)} filaments")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,4 +1,7 @@
 node_modules
+data/update-summary.md
+__pycache__/
+*.pyc
 dist
 .DS_Store
 *.local

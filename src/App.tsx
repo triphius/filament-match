@@ -19,7 +19,7 @@ import type { Filament, MatchFilters, ParsedPlate, RankedMatch, SourceColor } fr
 import { APP_VERSION } from "./version";
 
 type Theme = "light" | "dark";
-type Mode = "file" | "manual";
+type Mode = "file" | "manual" | "colors";
 type FileState =
   | { status: "idle" }
   | { status: "error"; message: string }
@@ -37,6 +37,7 @@ const INITIAL_FILTERS: MatchFilters = {
   topN: 3,
   material: "same",
   finish: "same",
+  includeMulticolor: false,
 };
 
 export function App() {
@@ -128,6 +129,9 @@ export function App() {
           <button type="button" aria-current={mode === "manual" ? "page" : undefined} onClick={() => setMode("manual")}>
             Enter a color
           </button>
+          <button type="button" aria-current={mode === "colors" ? "page" : undefined} onClick={() => setMode("colors")}>
+            Colors
+          </button>
         </nav>
         <div className="sider-foot">
           <span>v{APP_VERSION}</span>
@@ -144,7 +148,7 @@ export function App() {
 
       <div className="main">
         <header className="topbar">
-          <h1>{mode === "file" ? "Project" : "Enter a color"}</h1>
+          <h1>{mode === "file" ? "Project" : mode === "colors" ? "Colors" : "Enter a color"}</h1>
           <HelpButton />
           <p className="privacy">Files stay in this browser. Nothing is uploaded.</p>
         </header>
@@ -197,6 +201,7 @@ export function App() {
             )}
           </>
         )}
+        {mode === "colors" && <ColorsPage filters={filters} onChange={setFilters} />}
 
         <footer className="foot">
           ΔE compares published hex values, not a physical spool. TD is separate and matters for HueForge. Color data{" "}
@@ -344,6 +349,14 @@ function Toolbar({
             </option>
           ))}
         </select>
+      </label>
+      <label className="checks">
+        <input
+          type="checkbox"
+          checked={filters.includeMulticolor}
+          onChange={(event) => onChange({ ...filters, includeMulticolor: event.target.checked })}
+        />
+        Multi-color
       </label>
       <label className="field">
         Per brand
@@ -502,7 +515,7 @@ function ResultRows({ source, filters }: { source: SourceColor; filters: MatchFi
           {filters.brands.length > 0 && !primary && <span className="muted">No match</span>}
           {primary && (
             <span className="match-cell">
-              <span className="swatch" style={{ background: primary.filament.hex }} title={primary.filament.hex} />
+              <span className="swatch" style={{ background: primary.filament.hex ?? "transparent" }} title={primary.filament.hex ?? undefined} />
               <span>
                 {filamentLabel(primary.filament)}
                 {primary.tdMismatch && (
@@ -523,7 +536,7 @@ function ResultRows({ source, filters }: { source: SourceColor; filters: MatchFi
             </td>
             <td>
               <span className="match-cell">
-                <span className="swatch" style={{ background: match.filament.hex }} />
+                <span className="swatch" style={{ background: match.filament.hex ?? "transparent" }} />
                 <span>{filamentLabel(match.filament)}</span>
               </span>
             </td>
@@ -561,6 +574,213 @@ function ExtraNotes({ match, source }: { match: RankedMatch; source: SourceColor
   );
 }
 
+function ColorsPage({
+  filters,
+  onChange,
+}: {
+  filters: MatchFilters;
+  onChange: (filters: MatchFilters) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [vendor, setVendor] = useState("all");
+  const [line, setLine] = useState("all");
+  const [material, setMaterial] = useState("all");
+  const [finish, setFinish] = useState("all");
+  const [sort, setSort] = useState<{ key: "brand" | "line" | "name" | "material" | "finish" | "hex"; dir: "asc" | "desc" }>({
+    key: "brand",
+    dir: "asc",
+  });
+  const [picked, setPicked] = useState<Filament | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  const lines = useMemo(
+    () =>
+      [...new Set(filaments.filter((item) => vendor === "all" || item.brand === vendor).map((item) => item.line))].sort(),
+    [vendor],
+  );
+
+  const rows = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const filtered = filaments.filter((item) => {
+      if (vendor !== "all" && item.brand !== vendor) return false;
+      if (line !== "all" && item.line !== line) return false;
+      if (material !== "all" && item.material !== material) return false;
+      if (finish !== "all" && item.finish !== finish) return false;
+      if (!needle) return true;
+      return [item.brand, item.line, item.name, item.hex ?? "", item.material, item.finish]
+        .join(" ")
+        .toLowerCase()
+        .includes(needle);
+    });
+    const factor = sort.dir === "asc" ? 1 : -1;
+    return filtered.sort((a, b) => {
+      const left = (a[sort.key] ?? "").toString();
+      const right = (b[sort.key] ?? "").toString();
+      return left.localeCompare(right) * factor || a.id.localeCompare(b.id);
+    });
+  }, [query, vendor, line, material, finish, sort]);
+
+  function toggleSort(key: typeof sort.key) {
+    setSort((current) =>
+      current.key === key ? { key, dir: current.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" },
+    );
+  }
+
+  async function copyHex(hex: string) {
+    await navigator.clipboard.writeText(hex);
+    setCopied(hex);
+  }
+
+  const pickedSource = picked ? sourceFromFilament(picked) : null;
+  const pickedFilters = picked
+    ? { ...filters, brands: targetsFor(pickedSource ? [pickedSource] : []) }
+    : filters;
+
+  return (
+    <section className="colors">
+      <div className="toolbar">
+        <label className="field grow">
+          Search
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Army Red, PETG, #00AE42" />
+        </label>
+        <label className="field">
+          Vendor
+          <select
+            value={vendor}
+            onChange={(event) => {
+              setVendor(event.target.value);
+              setLine("all");
+            }}
+          >
+            <option value="all">All</option>
+            {brands.map((item) => (
+              <option key={item}>{item}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          Line
+          <select value={line} onChange={(event) => setLine(event.target.value)}>
+            <option value="all">All</option>
+            {lines.map((item) => (
+              <option key={item}>{item}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          Material
+          <select value={material} onChange={(event) => setMaterial(event.target.value)}>
+            <option value="all">All</option>
+            {materials.map((item) => (
+              <option key={item}>{item}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          Finish
+          <select value={finish} onChange={(event) => setFinish(event.target.value)}>
+            <option value="all">All</option>
+            {finishes.map((item) => (
+              <option key={item}>{item}</option>
+            ))}
+          </select>
+        </label>
+        <label className="checks">
+          <input
+            type="checkbox"
+            checked={filters.includeMulticolor === true}
+            onChange={(event) => onChange({ ...filters, includeMulticolor: event.target.checked })}
+          />
+          Include multi-color
+        </label>
+        <span className="note">{rows.length} colors</span>
+      </div>
+      <p className="note">
+        Color data {dataset.dataset_version}.{" "}
+        {dataset.sources.map((source) => (
+          <a key={source.url} href={source.url} target="_blank" rel="noreferrer">
+            {source.brand} source
+          </a>
+        ))}
+      </p>
+      <div className="table-wrap">
+        <table className="grid">
+          <thead>
+            <tr>
+              <th aria-label="Swatch" />
+              {(["brand", "line", "name", "material", "finish", "hex"] as const).map((key) => (
+                <th key={key}>
+                  <button type="button" className="sort" onClick={() => toggleSort(key)}>
+                    {key === "brand" ? "Vendor" : key === "name" ? "Color" : key === "hex" ? "Hex" : key[0].toUpperCase() + key.slice(1)}
+                    {sort.key === key ? (sort.dir === "asc" ? " ↑" : " ↓") : ""}
+                  </button>
+                </th>
+              ))}
+              <th>TD</th>
+              <th>Flags</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((item) => (
+              <tr
+                key={item.id}
+                className={picked?.id === item.id ? "is-picked" : undefined}
+                onClick={() => {
+                  setPicked(item);
+                  if (pickedSource) onChange({ ...filters, brands: targetsFor([sourceFromFilament(item)]) });
+                }}
+              >
+                <td>
+                  <span className="swatch" style={{ background: item.hex ?? "#2a2a2a" }} />
+                </td>
+                <td>{item.brand}</td>
+                <td>{item.line}</td>
+                <td>{item.name}</td>
+                <td>{item.material}</td>
+                <td>{item.finish}</td>
+                <td>
+                  {item.hex ? (
+                    <button
+                      type="button"
+                      className="hex-btn"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void copyHex(item.hex!);
+                      }}
+                    >
+                      {copied === item.hex ? "Copied" : item.hex}
+                    </button>
+                  ) : (
+                    "—"
+                  )}
+                </td>
+                <td>{item.td == null ? "—" : formatTd(item.td)}</td>
+                <td className="flags">
+                  {item.discontinued && <span className="tag">discontinued</span>}
+                  {item.multicolor && <span className="tag">multicolor</span>}
+                  {item.hex == null && <span className="tag">no official hex</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {pickedSource && (
+        <section>
+          <p className="note">
+            Closest matches for {filamentLabel(picked!)}. Source {picked!.source_url}.
+          </p>
+          <ResultsTable
+            groups={[{ key: "picked", title: null, note: null, sources: [pickedSource] }]}
+            filters={pickedFilters}
+            usageKnown={false}
+          />
+        </section>
+      )}
+    </section>
+  );
+}
+
 function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => void }) {
   const [entry, setEntry] = useState<"catalog" | "hex">("catalog");
   const [brand, setBrand] = useState(brands[0] ?? "Polymaker");
@@ -580,7 +800,7 @@ function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => v
         return (
           filament.name.toLowerCase().includes(needle) ||
           filament.line.toLowerCase().includes(needle) ||
-          filament.hex.toLowerCase().includes(needle)
+          (filament.hex ?? "").toLowerCase().includes(needle)
         );
       })
       .slice(0, 40);
@@ -654,7 +874,7 @@ function ManualPanel({ onSource }: { onSource: (source: SourceColor | null) => v
                   className={pickedId === filament.id ? "catalog-hit is-selected" : "catalog-hit"}
                   onClick={() => choose(filament)}
                 >
-                  <span className="swatch" style={{ background: filament.hex }} />
+                  <span className="swatch" style={{ background: filament.hex ?? "transparent" }} />
                   <span>
                     <strong>{filament.name}</strong>
                     <small>

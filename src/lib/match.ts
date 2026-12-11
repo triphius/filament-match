@@ -14,6 +14,8 @@ export function rankMatches(source: SourceColor, catalog: Filament[], filters: M
   const groups = new Map<string, Scored[]>();
 
   for (const filament of catalog) {
+    if (!filament.hex) continue;
+    if (filament.multicolor && !filters.includeMulticolor) continue;
     if (!brandSet.has(filament.brand)) continue;
     if (isSelf(source, filament)) continue;
     if (wantedMaterial && filament.material !== wantedMaterial) continue;

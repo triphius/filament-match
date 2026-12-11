@@ -1,0 +1,48 @@
+name: Color data
+
+on:
+  schedule:
+    - cron: "0 15 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pdftotext
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+
+      - name: Update official color tables
+        run: python3 scripts/update-data
+
+      - name: Validate
+        run: npm ci && npm test
+
+      - name: Pull request summary
+        run: |
+          if [ -f data/update-summary.md ]; then
+            printf '%s\n\n' "Official color tables were parsed again. Bundled data changes are listed below." > /tmp/pr-body.md
+            cat data/update-summary.md >> /tmp/pr-body.md
+          else
+            printf '%s\n' "Official color tables were parsed. Nothing in the bundled data changed." > /tmp/pr-body.md
+          fi
+          echo "PR_TITLE=Color data update $(date -u +%F)" >> "$GITHUB_ENV"
+
+      - uses: peter-evans/create-pull-request@v6
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: Update official color data
+          title: ${{ env.PR_TITLE }}
+          branch: color-data-update
+          add-paths: data/filaments.json
+          body-file: /tmp/pr-body.md

@@ -191,6 +191,7 @@ function closestIn(
   const profile = settingsId?.toLowerCase() ?? "";
   let best: { filament: Filament; deltaE: number } | null = null;
   for (const filament of pool) {
+    if (!filament.hex) continue;
     const deltaE = filament.hex.toLowerCase() === hex.toLowerCase() ? 0 : hexDeltaE(hex, filament.hex);
     if (!best || deltaE < best.deltaE - 1e-6) {
       best = { filament, deltaE };
@@ -209,7 +210,7 @@ export function sourceFromFilament(filament: Filament): SourceColor {
   return {
     key: `catalog-${filament.id}`,
     slot: null,
-    hex: filament.hex,
+    hex: filament.hex ?? "",
     title: filamentLabel(filament),
     brand: filament.brand,
     line: filament.line,

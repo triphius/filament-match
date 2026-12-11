@@ -17,6 +17,13 @@ const FINISHES = new Set([
   "starlight",
   "celestial",
   "special",
+  "sparkle",
+  "wood",
+  "aero",
+  "cf",
+  "gf",
+  "gradient",
+  "support",
 ]);
 
 const MATERIALS = new Set([
@@ -33,6 +40,10 @@ const MATERIALS = new Set([
   "PPS",
   "CoPE",
   "PVB",
+  "PVA",
+  "PPA",
+  "BVOH",
+  "Support",
   "Other",
 ]);
 
@@ -76,17 +87,19 @@ export function validateDataset(data) {
       errors.push("A filament entry is not an object.");
       continue;
     }
-    for (const key of ["id", "brand", "line", "material", "finish", "name", "hex", "source_url", "last_verified"]) {
+    for (const key of ["id", "brand", "line", "material", "finish", "name", "source_url", "last_verified"]) {
       if (typeof filament[key] !== "string" || !filament[key].trim()) {
         errors.push(`${where}: ${key} is required.`);
       }
     }
+    if (!(filament.hex === null || (typeof filament.hex === "string" && HEX.test(filament.hex)))) {
+      errors.push(`${where}: hex must be #RRGGBB in uppercase or null.`);
+    }
+    if (typeof filament.multicolor !== "boolean") errors.push(`${where}: multicolor must be boolean.`);
+    if (typeof filament.discontinued !== "boolean") errors.push(`${where}: discontinued must be boolean.`);
     if (typeof filament.id === "string") {
       if (ids.has(filament.id)) errors.push(`${filament.id}: duplicate id.`);
       ids.add(filament.id);
-    }
-    if (typeof filament.hex === "string" && !HEX.test(filament.hex)) {
-      errors.push(`${where}: hex must be #RRGGBB in uppercase.`);
     }
     if (!MATERIALS.has(filament.material)) errors.push(`${where}: unknown material ${filament.material}.`);
     if (!FINISHES.has(filament.finish)) errors.push(`${where}: unknown finish ${filament.finish}.`);
@@ -112,18 +125,6 @@ export function validateDataset(data) {
     const tuple = [filament.brand, filament.line, filament.name, filament.hex].join("|");
     if (tuples.has(tuple)) errors.push(`${where}: duplicate brand, line, name, and hex.`);
     tuples.add(tuple);
-  }
-
-  const count = (brand, line) => data.filaments.filter((filament) => filament.brand === brand && filament.line === line).length;
-  const expectedBambu = [
-    ["PLA Basic", 30],
-    ["PLA Matte", 25],
-    ["PLA Silk+", 13],
-    ["PLA Metal", 5],
-  ];
-  for (const [line, expected] of expectedBambu) {
-    const actual = count("Bambu Lab", line);
-    if (actual !== expected) errors.push(`Bambu Lab ${line} should have ${expected} colors, found ${actual}.`);
   }
 
   const army = data.filaments.filter((filament) => filament.brand === "Polymaker" && filament.name === "Matte Army Red" && filament.hex === "#BF312E");
