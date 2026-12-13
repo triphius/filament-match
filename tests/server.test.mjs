@@ -62,7 +62,7 @@ test("the diagnostics export never contains the API key", async () => {
     for (const name of Object.keys(zip.files)) combined += await zip.files[name].async("string");
     assert.equal(combined.includes(secret), false);
     assert.match(combined, /\[redacted\]/);
-    assert.match(combined, /0\.5\.1/);
+    assert.match(combined, /0\.5\.2/);
     const log = await readFile(path.join(dataDir, "logs", "filament-match.log"), "utf8");
     assert.equal(log.includes(secret), false);
   } finally {

@@ -41,6 +41,8 @@ describe("CIEDE2000", () => {
     const sample = lab(41.2, 55.4, 28.1);
     expect(deltaE00(sample, sample)).toBe(0);
     expect(hexDeltaE("#BF312E", "#bf312e")).toBe(0);
+    expect(hexDeltaE("FF9016", "#FF9016")).toBe(0);
+    expect(hexDeltaE("#BF312E", "not-a-color")).toBe(Number.POSITIVE_INFINITY);
   });
 });
 
@@ -68,6 +70,8 @@ describe("hex and closeness labels", () => {
     expect(normalizeHex("#abc")).toBe("#AABBCC");
     expect(normalizeHex("bf312e")).toBe("#BF312E");
     expect(normalizeHex("  #00ae42 ")).toBe("#00AE42");
+    expect(normalizeHex("FF9016")).toBe("#FF9016");
+    expect(normalizeHex("#FF9016FF")).toBe("#FF9016");
     expect(normalizeHex("red")).toBeNull();
     expect(normalizeHex("#12345")).toBeNull();
   });

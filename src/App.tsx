@@ -589,7 +589,7 @@ function ResultRows({
         name: spool.name,
         material: source.material ?? "PLA",
         finish: source.finish ?? "basic",
-        hex: spool.hex,
+        hex: normalizeHex(spool.hex ?? "") ?? spool.hex,
         td: null,
         sku: null,
         source_url: "http://spoolman.local",

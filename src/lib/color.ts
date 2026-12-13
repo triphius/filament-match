@@ -19,16 +19,19 @@ export function hexToLab(hex: string): Lab {
 }
 
 export function hexToRgb(hex: string): { r: number; g: number; b: number } {
-  const match = /^#([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!match) {
+  const normalized = normalizeHex(hex);
+  if (!normalized) {
     throw new Error(`Invalid hex color: ${hex}`);
   }
-  const value = Number.parseInt(match[1], 16);
+  const value = Number.parseInt(normalized.slice(1), 16);
   return { r: (value >> 16) & 255, g: (value >> 8) & 255, b: value & 255 };
 }
 
 export function normalizeHex(input: string): string | null {
   const trimmed = input.trim().replace(/^#/, "");
+  if (/^[0-9a-f]{8}$/i.test(trimmed)) {
+    return `#${trimmed.slice(0, 6).toUpperCase()}`;
+  }
   if (/^[0-9a-f]{6}$/i.test(trimmed)) {
     return `#${trimmed.toUpperCase()}`;
   }
@@ -110,7 +113,10 @@ export function deltaE00(lab1: Lab, lab2: Lab): number {
 }
 
 export function hexDeltaE(hex1: string, hex2: string): number {
-  return deltaE00(hexToLab(hex1), hexToLab(hex2));
+  const left = normalizeHex(hex1);
+  const right = normalizeHex(hex2);
+  if (!left || !right) return Number.POSITIVE_INFINITY;
+  return deltaE00(hexToLab(left), hexToLab(right));
 }
 
 function srgbChannelToLinear(channel: number): number {

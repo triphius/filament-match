@@ -52,6 +52,15 @@ describe("ranking", () => {
     expect(new Set(listed).size).toBe(listed.length);
   });
 
+  test("matches a catalog hex that has no hash instead of crashing", () => {
+    const pumpkin = filaments.find((filament) => filament.hex === "#FF9016");
+    if (!pumpkin) throw new Error("Pumpkin Orange is missing from the dataset");
+    const bare = { ...pumpkin, id: "bare-pumpkin", hex: "FF9016" };
+    const matches = rankMatches(sourceFromFilament(pumpkin), [bare], bambuMatte);
+    expect(matches[0]?.filament.id).toBe("bare-pumpkin");
+    expect(matches[0]?.deltaE).toBe(0);
+  });
+
   test("returns nothing when no target brand is selected", () => {
     expect(rankMatches(sourceFromFilament(army), filaments, { ...bambuMatte, brands: [] })).toEqual([]);
   });

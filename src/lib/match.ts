@@ -22,6 +22,7 @@ export function rankMatches(source: SourceColor, catalog: Filament[], filters: M
     if (wantedFinish && filament.finish !== wantedFinish) continue;
 
     const deltaE = hexDeltaE(source.hex, filament.hex);
+    if (!Number.isFinite(deltaE)) continue;
     const sameFinish = source.finish != null && filament.finish === source.finish;
     const penalty =
       filters.finish === "any" && source.finish != null && !sameFinish ? FINISH_MISMATCH_PENALTY : 0;
