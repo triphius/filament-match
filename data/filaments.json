@@ -6,12 +6,12 @@
     {
       "brand": "Bambu Lab",
       "url": "https://us.store.bambulab.com/products/pla-basic-filament",
-      "note": "Hex-code PDFs linked from Bambu Lab US store product pages, fetched 2026-12-11."
+      "note": "Hex-code PDFs linked from Bambu Lab US store product pages, fetched 2026-12-15."
     },
     {
       "brand": "Polymaker",
       "url": "https://wiki.polymaker.com/polymaker-products/more-about-our-products/hex-codes-and-transmission-distances",
-      "note": "Hex and TD Info.xlsx linked from the Polymaker wiki, fetched 2026-12-11."
+      "note": "Hex and TD Info.xlsx linked from the Polymaker wiki, fetched 2026-12-15."
     }
   ],
   "filaments": [
